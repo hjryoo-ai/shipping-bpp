@@ -164,6 +164,8 @@ sequenceDiagram
 
 배치 상태: `RECEIVING` → `STAGED` → `APPLIED`. 실패하면 `RECON_FAILED`(대사 불일치) 또는 `FAILED`(그 밖의 오류).
 
+**재시작 뒤 정리.** 애플리케이션이 시작할 때 `RECEIVING`이나 `STAGED`로 남은 배치는 앞 프로세스의 것이고 이어서 끝낼 주체가 없다. `integration` 모듈이 시작할 때 이 배치를 모두 `FAILED`로 바꾸고 `finished_at`을 정리한 시각으로 둔다(`docs/01-architecture.md` 5절의 표). 커서는 저장하지 않는다(INV-L6). 파일 모드에서는 그 파일이 `done/`이나 `failed/`로 옮겨지지 않았으므로 다음 적재가 새 배치로 다시 읽고, 이미 반영된 레코드는 INV-A1에 따라 `SKIPPED`가 된다(INV-L5). 이 정리가 없으면 남은 배치가 INV-L2(동시 적재 거부)와 INV-C4(마감 선행 조건)를 영원히 막는다.
+
 ### 규칙
 
 - **INV-L1** 대사가 맞지 않으면 한 건도 반영하지 않는다. 받은 건수가 `recordCount`와 같고, 받은 값의 합이 `valueTotal`과 정확히 같아야 한다.
@@ -179,12 +181,77 @@ sequenceDiagram
 
 | 피드 | 호출하는 API | 반환 |
 | --- | --- | --- |
-| `VOYAGES` | `voyage.VoyageIngestion.ingest(VoyageRecord)` | `IngestOutcome` |
-| `ACTUALS` | `performance.ActualIngestion.ingest(ActualRecord, loadBatchId)` | `IngestOutcome` |
+| `VOYAGES` | `voyage.VoyageIngestion.ingest(sourceSystem, VoyageRecord)` | `IngestOutcome` |
+| `ACTUALS` | `performance.ActualIngestion.ingest(sourceSystem, ActualRecord, loadBatchId)` | `IngestOutcome` |
 | `FX_RATES` | `masterdata.FxRateIngestion.ingest(FxRateRecord)` | `IngestOutcome` |
 
 - `IngestOutcome`과 `RejectReason`은 `shared` 모듈에 둔다.
+- `sourceSystem`은 배치의 원천(`OPS`, `CARGO` 등)이다. JSON 레코드에는 없고, 업무 모듈은 `integration`의 `SourceSystem` 타입을 모르므로 `String`으로 받는다. `FX_RATES`는 원천 식별을 저장하지 않으므로 받지 않는다.
 - `FX_RATES`에서 환율표 코드를 모르면 `UNKNOWN_REFERENCE`, 환율표가 `locked`면 `INVALID_PAYLOAD`(상세에 "rate set locked")로 거부한다.
+
+### 반영 API
+
+세 API에 공통인 계약:
+
+- 레코드 `record`(`VoyageRecord`, `ActualRecord`, `FxRateRecord`)는 2절의 필드를 이름과 뜻 그대로 담는다. 시각은 `Instant`, 날짜는 `LocalDate`, 월은 `Period`, 소수는 `BigDecimal`이다. JSON이 이 타입으로 읽히지 않으면(깨진 형식) `integration`이 INV-L4에 따라 거부한다. 읽힌 뒤 필수 값이 `null`이거나 값이 규칙을 어기면 반영 API가 `REJECTED`로 돌려준다. 예외를 던지지 않는다.
+- `deleted`가 없거나 `null`이면 `false`다. 삭제 레코드에서 필수인 값은 `sourceKey`와 `updatedAt`뿐이고 나머지 필드는 보지 않는다(실적의 `period`만 예외, 아래 표).
+- 호출자의 트랜잭션에 참여한다. 트랜잭션이 없으면 레코드 하나마다 새 트랜잭션을 연다. 레코드 하나는 savepoint 안에서 처리한다(`docs/01-architecture.md` 6절). 그래서 한 건의 거부나 DB 오류가 같은 트랜잭션의 다른 레코드를 되돌리지 않는다.
+- 사전 검사로 막을 수 없는 DB 오류(동시에 지워진 항차를 가리키는 실적, 실적이 연결된 항차의 삭제, 동시에 같은 `voyageNo`를 쓴 항차)는 savepoint를 되돌린 뒤 `REJECTED`로 돌려준다. 그 밖의 예상하지 못한 DB 오류는 savepoint를 되돌린 뒤 예외로 던진다. 이때도 호출자의 트랜잭션은 쓸 수 있는 상태로 남는다.
+- 검사 순서는 아래 표의 위에서 아래다. 앞 검사에 걸리면 뒤 검사는 하지 않는다. 같은 단계에서 어긴 것이 여럿이면 `detail`에 모두 적는다.
+
+`ActualIngestion` (`actual_line`):
+
+| 순서 | 경우 | 결과 |
+| --- | --- | --- |
+| 1 | `sourceKey`, `updatedAt`이 없음. 삭제가 아니면 `period`, `tradeCode`, `accountCode`, `value`도 필수. `sourceKey` 100자 초과 | `REJECTED` `INVALID_PAYLOAD` |
+| 2 | 레코드의 `period`, 또는 같은 원천 키로 저장된 줄의 월이 `CLOSING`이나 `CLOSED` (INV-A2). 삭제 레코드도 `period`가 있으면 본다 | `REJECTED` `PERIOD_CLOSED` |
+| 3 | 저장된 줄의 `sourceUpdatedAt`이 레코드의 `updatedAt`과 같거나 더 최신 (INV-A1) | `SKIPPED` |
+| 4 | 삭제인데 저장된 줄이 없음 (INV-A6) | `SKIPPED` |
+| 5 | 삭제 (INV-A6) | 줄을 지우고 `APPLIED(inserted = false)` |
+| 6 | 모르는 항로, 계정, `voyageNo` (INV-A3). `voyageNo`가 `null`이면 항차에 연결하지 않는다 | `REJECTED` `UNKNOWN_REFERENCE` |
+| 7 | `MONEY` 계정인데 통화가 없거나 기본 소수 자리가 있는 ISO 4217 코드가 아님, 또는 수량 계정인데 통화가 있음 (INV-A4) | `REJECTED` `INVALID_CURRENCY` |
+| 8 | 수량이 소수 4자리 초과, 또는 값이 `numeric(19,4)`에 들어가지 않음. 금액은 `Money`가 통화의 소수 자리로 `HALF_UP` 정규화한 뒤 본다(`docs/02-domain-model.md` 3절의 계획 수치와 같다). 음수는 받는다 (INV-A5) | `REJECTED` `INVALID_PAYLOAD` |
+| 9 | `docs/sql/actual-upsert.sql` 실행. 새 줄 | `APPLIED(inserted = true)` |
+| 9 | 같은 실행. 더 최신 시각으로 덮어씀. 다른 월, 항로, 계정, 항차로 옮기는 수정도 포함 | `APPLIED(inserted = false)` |
+| - | 6을 통과한 항차가 쓰기 직전에 다른 트랜잭션에서 지워짐(외래 키 위반) | `REJECTED` `UNKNOWN_REFERENCE` |
+
+- 삭제 알림을 기록해 두지 않는다(묘비 없음). 저장된 줄이 없는 삭제는 `SKIPPED`이므로, 그 뒤 다른 배치로 삭제보다 오래된 수정이 오면 새 줄로 반영된다. 같은 배치 안에서는 INV-L3이 최신 레코드만 남긴다.
+- 레코드의 항로와 연결된 항차의 항로가 같은지는 보지 않는다(INV-A3은 참조가 있는지만 본다).
+
+`VoyageIngestion` (`voyage`):
+
+| 순서 | 경우 | 결과 |
+| --- | --- | --- |
+| 1 | `sourceKey`, `updatedAt`이 없음. 삭제가 아니면 `voyageNo`, `vesselImoNumber`, `tradeCode`, `departureDate`, `arrivalDate`, `status`도 필수. `status`가 `PLANNED`, `SAILING`, `COMPLETED`, `CANCELLED`가 아님. `arrivalDate < departureDate`. `voyageNo` 30자 또는 `sourceKey` 100자 초과 | `REJECTED` `INVALID_PAYLOAD` |
+| 2 | 저장된 항차의 `sourceUpdatedAt`이 같거나 더 최신 | `SKIPPED` |
+| 3 | 삭제인데 저장된 항차가 없음 | `SKIPPED` |
+| 4 | 삭제 | 항차와 예상 채산을 지우고 `APPLIED(inserted = false)` |
+| 4 | 삭제인데 실적 줄이 그 항차에 연결돼 있음(`actual_line.voyage_id` 외래 키 위반) | 지우지 않고 `REJECTED` `INVALID_PAYLOAD` |
+| 5 | 모르는 IMO 번호, 항로 코드, UN/LOCODE. `loadPort`, `dischargePort`는 `null`이면 비워 둔다 | `REJECTED` `UNKNOWN_REFERENCE` |
+| 6 | `voyageNo`를 다른 원천 키의 항차가 이미 쓰고 있음(`uq_voyage_no`). 동시에 쓴 경우의 유일 조건 위반도 같다 | `REJECTED` `INVALID_PAYLOAD` |
+| 7 | 새 항차 | `APPLIED(inserted = true)` |
+| 7 | 더 최신 시각으로 덮어씀. 같은 원천 키라면 `voyageNo`를 바꿀 수 있다 | `APPLIED(inserted = false)` |
+
+- 멱등 규칙은 실적과 같다(INV-A1): (`sourceSystem`, `sourceKey`)가 같으면 `updatedAt`이 더 최신일 때만 덮어쓴다.
+- `voyageNo`는 원천 키와 별개의 업무 키라서, 다른 원천 키가 같은 번호를 쓰면 어느 쪽이 맞는지 알 수 없다. 덮어쓰거나 옮기지 않고 거부한다. 원천이 번호를 서로 바꾸면(A가 B의 번호를 받고 B가 새 번호를 받음) 먼저 처리된 쪽이 거부되므로 다음 적재에서 다시 보내야 한다.
+- 실적이 연결된 항차는 지울 수 없다. `voyage`는 `actual_line`을 읽을 수 없으므로(`performance`에 의존하지 않는다) 사전 검사 대신 외래 키 위반을 savepoint로 받아 거부한다. 먼저 그 실적을 지우거나 다른 항차로 옮겨야 한다.
+- **항구는 API로 등록할 수 없다.** `port` 테이블은 있지만 계약(`docs/openapi.yaml`)에 항구를 만드는 엔드포인트가 없고, 반영 API도 모르는 항구를 만들어 내지 않는다. 그래서 운영 전에 항구를 SQL로 넣어 두어야 하며, 없으면 그 항차는 `UNKNOWN_REFERENCE`로 거부된다. 등록 수단이 필요해지면 계약에 엔드포인트를 먼저 더한다.
+
+`FxRateIngestion` (`fx_rate`):
+
+| 순서 | 경우 | 결과 |
+| --- | --- | --- |
+| 1 | `sourceKey`, `updatedAt`, `fxRateSetCode`, `period`, `currency`, `rateToUsd` 중 하나라도 없음 | `REJECTED` `INVALID_PAYLOAD` |
+| 2 | 환율표 코드를 모름 | `REJECTED` `UNKNOWN_REFERENCE` |
+| 3 | 환율표가 `locked` (INV-M1) | `REJECTED` `INVALID_PAYLOAD`, 상세에 "rate set locked" |
+| 4 | 통화가 ISO 4217 코드가 아님 | `REJECTED` `INVALID_CURRENCY` |
+| 5 | `rateToUsd`가 0 이하, 소수 8자리 초과, 정수 11자리 초과 | `REJECTED` `INVALID_PAYLOAD` |
+| 6 | 같은 (환율표, 월, 통화)에 같은 값이 이미 있음(`compareTo`로 비교) | `SKIPPED` |
+| 7 | 없던 환율 | `APPLIED(inserted = true)` |
+| 7 | 다른 값으로 덮어씀 | `APPLIED(inserted = false)` |
+
+- `fx_rate`에는 원천 수정 시각이 없으므로 값으로 멱등을 판정한다. 같은 적재를 다시 돌리면 모두 `SKIPPED`다(INV-L5). 다른 배치로 더 오래된 값이 오면 덮어쓴다. 같은 배치 안에서는 INV-L3이 최신 레코드만 남긴다.
+- 환율표 줄에 공유 잠금을 잡고 검사하므로, 계획 버전 확정(INV-P7)이 환율표를 잠그는 중에는 기다렸다가 잠긴 상태를 본다.
 - 적재 작업은 Spring Batch의 잡으로 구현한다. 스텝은 수신·스테이징, 대사, 반영의 셋이다. 반영 스텝은 `RECEIVED` 상태의 스테이징 레코드만 읽으므로 중간에 실패해도 다시 시작할 수 있다.
 - Spring Batch 6의 API는 5와 다르다. 예전 예제를 옮기지 말고 현재 참조 문서를 확인하고 쓴다.
 
@@ -215,6 +282,7 @@ flowchart TD
 - `close_variance`에는 `docs/sql/variance.sql`의 결과를 그대로 넣는다. `MONEY` 계정은 USD 값이다.
 - `close_kpi`에는 항로마다 6개 지표와 전체(`trade_id`가 `null`) 6개 지표를 넣는다. 값은 `KpiCalculator`로 계산한다.
 - 마감된 월의 차이와 지표 조회는 이 두 테이블에서 읽는다(INV-C7). 조회 범위에 열린 월과 닫힌 월이 섞이면 월별로 출처를 나눈다.
+- **재시작 뒤 정리.** 애플리케이션이 시작할 때 `CLOSING`으로 남은 `period_close` 줄은 앞 프로세스의 마감이 끝나지 못한 것이다. `performance` 모듈이 시작할 때 이 줄을 지워 그 달을 다시 연다. 실패한 마감과 같은 처리다(INV-C6). 마감 작업 자체는 `platform`이 `FAILED`(`interrupted by restart`)로 바꾼다(`docs/01-architecture.md` 5절). 이 정리가 없으면 그 달의 실적 적재(INV-A2)와 마감이 영원히 막힌다.
 
 ## 6. 최적화 엔진 연계
 

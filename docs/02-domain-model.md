@@ -135,6 +135,9 @@ stateDiagram-v2
 - **INV-A4** 통화 규칙은 INV-P4와 같다(`REJECTED`, 사유 `INVALID_CURRENCY`).
 - **INV-A5** 실적 값은 음수일 수 있다(정정, 환입).
 - **INV-A6** 원천이 삭제를 알리면(`deleted: true`) 그 줄을 지운다. INV-A1과 INV-A2가 똑같이 적용된다.
+    - INV-A2는 들어온 레코드의 월과, 같은 원천 키로 이미 저장된 줄의 월을 모두 본다. 마감 중이거나 마감된 월의 줄은 덮어쓰기, 삭제, 다른 월로 옮기는 수정 어느 것으로도 바뀌지 않는다.
+    - 삭제 알림이 저장된 줄보다 최신일 때만 지운다(`APPLIED`, `inserted = false`). 같거나 오래되면 `SKIPPED`. 지울 줄이 없으면 `SKIPPED`다(삭제 알림은 기록하지 않는다).
+    - 검사 순서, 금액과 수량의 자리수, 반환값의 전체 표는 `docs/05-integration-batch.md` 4절의 "반영 API".
 
 적재 결과는 닫힌 타입으로 표현한다. 항차와 환율 적재도 같은 타입을 쓰므로 `shared` 모듈에 둔다.
 
@@ -186,6 +189,9 @@ public enum RejectReason { PERIOD_CLOSED, UNKNOWN_REFERENCE, INVALID_CURRENCY, I
 | `departureDate`, `arrivalDate` | `arrivalDate >= departureDate` |
 | `status` | `PLANNED`, `SAILING`, `COMPLETED`, `CANCELLED` |
 | `sourceSystem`, `sourceKey`, `sourceUpdatedAt` | 원천 식별. 실적과 같은 멱등 규칙 |
+| `loadPort`, `dischargePort` | 선택. UN/LOCODE로 가리키는 항구 |
+
+항차는 원천(`VOYAGES` 피드)에서만 들어온다. `voyageNo`가 다른 원천 키의 항차와 겹치면 거부하고, 실적이 연결된 항차는 지우지 않으며, 모르는 항구는 만들지 않고 거부한다. 전체 규칙은 `docs/05-integration-batch.md` 4절의 "반영 API".
 
 ### 예상 채산 입력
 
@@ -267,7 +273,7 @@ public interface DeploymentOptimizer {
 - **INV-C3** 직전 월이 마감되어 있어야 한다. 마감 이력이 하나도 없으면 어느 월이든 첫 마감이 될 수 있다.
 - **INV-C4** 진행 중(`RECEIVING`, `STAGED`)인 적재 배치가 없어야 한다. 대사에 실패한 뒤 같은 원천과 피드로 성공한 적재가 없는 배치(`RECON_FAILED`)도 없어야 한다.
 - **INV-C5** 차이 조회에 환율 누락이 없어야 한다.
-- **INV-C6** 마감이 시작되면(`CLOSING`) 그 월의 실적 적재를 막는다(INV-A2). 마감이 실패하면 `period_close` 줄을 지워 월을 다시 연다.
+- **INV-C6** 마감이 시작되면(`CLOSING`) 그 월의 실적 적재를 막는다(INV-A2). 마감이 실패하면 `period_close` 줄을 지워 월을 다시 연다. 애플리케이션이 시작할 때 `CLOSING`으로 남은 줄도 앞 프로세스의 실패한 마감으로 보고 지운다(`docs/05-integration-batch.md` 5절).
 - **INV-C7** 마감 뒤 `close_variance`와 `close_kpi`는 바뀌지 않는다. 마감된 월의 차이와 지표 조회는 스냅샷에서 읽는다.
 
 INV-C2부터 INV-C5까지를 어기면 `422 close-preconditions-failed`이고 `errors`에 어긴 조건을 모두 담는다.

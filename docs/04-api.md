@@ -19,6 +19,7 @@
 - 본문의 식별자가 없는 자원을 가리키면(`POST /plan-versions`의 `baseVersionId`, `fxRateSetId`) `404`가 아니라 `400 validation-failed`이고 `pointer`는 그 필드다. `404`는 경로가 가리키는 자원이 없을 때만 쓴다.
 - 계획 수치(`Line`)의 금액은 원래 통화 그대로 소수 2자리로 낸다. 통화의 기본 소수 자리가 2보다 크면 그 자리수로 낸다. 수량은 소수 2자리다.
 - `GET /plan-versions/{id}/lines`의 `tradeCode`가 없는 항로면 빈 배열이다(필터이므로 `400`이 아니다).
+- `GET /voyages`는 출항일 최신순, 같으면 `id` 내림차순이다. `departureFrom`과 `departureTo`는 양 끝을 포함한다. `tradeCode`가 없는 항로이거나 `departureFrom`이 `departureTo`보다 늦으면 빈 페이지(`totalItems` 0)다. `page`가 0 미만, `size`가 1~200 밖이면 `400`(`pointer`는 그 파라미터)이다. 마지막 페이지 뒤의 `page`는 `items`가 빈 페이지다.
 
 ## 2. 구현 규칙
 

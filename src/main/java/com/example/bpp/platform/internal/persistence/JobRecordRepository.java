@@ -85,11 +85,11 @@ public class JobRecordRepository {
                 .update();
     }
 
-    /** Every {@code RUNNING} job becomes {@code FAILED}. Returns how many. */
-    public int failAllRunning(String errorMessage, Instant finishedAt) {
+    /** Every {@code QUEUED} or {@code RUNNING} job becomes {@code FAILED}. Returns how many. */
+    public int failAllUnfinished(String errorMessage, Instant finishedAt) {
         return jdbc.sql("""
                         update job set status = 'FAILED', error_message = :errorMessage, finished_at = :finishedAt
-                        where status = 'RUNNING'
+                        where status in ('QUEUED', 'RUNNING')
                         """)
                 .param("errorMessage", errorMessage)
                 .param("finishedAt", utc(finishedAt))

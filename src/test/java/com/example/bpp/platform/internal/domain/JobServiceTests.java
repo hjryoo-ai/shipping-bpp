@@ -181,11 +181,12 @@ class JobServiceTests {
         assertThat(count("MONTH_END_CLOSE", "FAILED")).isEqualTo(before + 1);
     }
 
+    /** docs/01-architecture.md section 5: the owner of a state cleans up what a previous process left unfinished. */
     @Test
     void marksJobsLeftRunningByAPreviousProcessAsFailed() {
         UUID running = insertJob("RUNNING");
-        UUID queued = insertJob("QUEUED");
         UUID succeeded = insertJob("SUCCEEDED");
+        UUID failed = insertJob("FAILED");
         clock.set(Instant.parse("2027-03-01T00:00:00Z"));
 
         int cleaned = cleaner.failInterruptedJobs();
@@ -195,7 +196,25 @@ class JobServiceTests {
         assertThat(interrupted.status()).isEqualTo(JobStatus.FAILED);
         assertThat(interrupted.errorMessage()).isEqualTo("interrupted by restart");
         assertThat(interrupted.finishedAt()).isEqualTo(Instant.parse("2027-03-01T00:00:00Z"));
-        assertThat(jobs.find(queued).orElseThrow().status()).isEqualTo(JobStatus.QUEUED);
+        assertThat(jobs.find(succeeded).orElseThrow().status()).isEqualTo(JobStatus.SUCCEEDED);
+        assertThat(jobs.find(failed).orElseThrow().errorMessage()).isNull();
+    }
+
+    @Test
+    void marksJobsLeftQueuedByAPreviousProcessAsFailed() {
+        UUID queued = insertJob("QUEUED");
+        UUID running = insertJob("RUNNING");
+        UUID succeeded = insertJob("SUCCEEDED");
+        clock.set(Instant.parse("2027-03-01T00:00:00Z"));
+
+        int cleaned = cleaner.failInterruptedJobs();
+
+        assertThat(cleaned).isEqualTo(2);
+        JobView interrupted = jobs.find(queued).orElseThrow();
+        assertThat(interrupted.status()).isEqualTo(JobStatus.FAILED);
+        assertThat(interrupted.errorMessage()).isEqualTo("interrupted by restart");
+        assertThat(interrupted.finishedAt()).isEqualTo(Instant.parse("2027-03-01T00:00:00Z"));
+        assertThat(jobs.find(running).orElseThrow().status()).isEqualTo(JobStatus.FAILED);
         assertThat(jobs.find(succeeded).orElseThrow().status()).isEqualTo(JobStatus.SUCCEEDED);
     }
 

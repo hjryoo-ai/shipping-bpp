@@ -8,7 +8,8 @@ import org.springframework.beans.factory.SmartInitializingSingleton;
 import org.springframework.stereotype.Component;
 
 /**
- * At startup, a job still {@code RUNNING} belonged to a previous process and will never finish.
+ * At startup, a job still {@code QUEUED} or {@code RUNNING} belonged to a previous process and will
+ * never start or finish: it becomes {@code FAILED} ({@code docs/01-architecture.md} section 5).
  * Runs after all singletons (so after Flyway) and before the web server accepts requests, so it
  * cannot touch a job submitted by this process.
  */
@@ -33,7 +34,7 @@ class InterruptedJobCleaner implements SmartInitializingSingleton {
     }
 
     int failInterruptedJobs() {
-        int count = jobs.failAllRunning(INTERRUPTED_MESSAGE, clock.instant());
+        int count = jobs.failAllUnfinished(INTERRUPTED_MESSAGE, clock.instant());
         if (count > 0) {
             log.warn("Marked {} interrupted job(s) as FAILED", count);
         }

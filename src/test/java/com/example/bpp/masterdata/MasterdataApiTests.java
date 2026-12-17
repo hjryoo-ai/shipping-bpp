@@ -128,6 +128,18 @@ class MasterdataApiTests {
         assertThat(ports.findByUnlocode("DEBRV")).isEmpty();
     }
 
+    @Test
+    void findsPortsByIdsInOneCall() {
+        long first = jdbc.sql("insert into port (unlocode, name) values ('KRPTK', 'Sample Port') returning id")
+                .query(Long.class).single();
+        long second = jdbc.sql("insert into port (unlocode, name) values ('DEBRV', 'Other Port') returning id")
+                .query(Long.class).single();
+
+        assertThat(ports.findByIds(List.of(first, second, 999_999L))).containsExactlyInAnyOrder(
+                new PortView(first, "KRPTK", "Sample Port"), new PortView(second, "DEBRV", "Other Port"));
+        assertThat(ports.findByIds(List.of())).isEmpty();
+    }
+
     // Accounts
 
     @Test

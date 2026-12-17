@@ -108,6 +108,7 @@ com.example.bpp
 ├── platform/
 │   ├── JobService.java          공개 API
 │   ├── AuditLog.java            공개 API
+│   ├── Savepoints.java          공개 API. 반영 API의 레코드별 savepoint (6절)
 │   └── internal/                보안 설정, ProblemDetail 변환, 작업 실행기
 ├── planning/
 │   ├── package-info.java        allowedDependencies 선언
@@ -130,13 +131,24 @@ com.example.bpp
 - 서로 독립인 외부 호출은 `Executors.newVirtualThreadPerTaskExecutor()`로 동시에 보낸다. `CompletableFuture`와 스레드 풀 튜닝은 쓰지 않는다.
 - 자체 컨텍스트 전달이 필요하면 `ThreadLocal` 대신 `ScopedValue`를 쓴다. Spring Security의 `SecurityContextHolder`는 그대로 쓴다.
 - 오래 걸리는 작업(적재, 최적화, 월 마감)은 `JobService`로 실행한다. API는 `202 Accepted`와 작업 ID를 바로 돌려주고, 상태는 `GET /jobs/{jobId}`로 조회한다.
-- 애플리케이션이 시작할 때 `RUNNING`으로 남아 있는 작업은 `FAILED`(사유 `interrupted by restart`)로 바꾼다.
+- 애플리케이션이 시작할 때 **각 소유 모듈이 자기 미완료 상태를 정리한다.** 앞 프로세스가 남긴 미완료 상태는 이어서 끝낼 주체가 없기 때문이다. 인스턴스가 하나라는 가정(`docs/05-integration-batch.md` 4절) 위에서, 정리는 웹 서버가 요청을 받고 스케줄이 돌기 전에 끝난다.
+
+| 모듈 | 남은 상태 | 정리 | 규칙의 자리 |
+| --- | --- | --- | --- |
+| `platform` | `QUEUED` 또는 `RUNNING` 작업 | `FAILED`(사유 `interrupted by restart`), `finished_at`은 정리한 시각 | 이 절 |
+| `integration` | `RECEIVING` 또는 `STAGED` 적재 배치 | `FAILED` | `docs/05-integration-batch.md` 4절 |
+| `performance` | `CLOSING`인 `period_close` 줄 | 줄을 지워 그 달을 다시 연다 | `docs/05-integration-batch.md` 5절, `docs/02-domain-model.md` 8절 |
+
+`platform`의 정리는 M1(`RUNNING`)과 M3(`QUEUED` 추가)에서, `integration`의 정리는 M3에서 적재 배치와 함께, `performance`의 정리는 M5에서 월 마감과 함께 구현한다.
 
 ## 6. 트랜잭션
 
 - 유스케이스 하나가 트랜잭션 하나다. 경계는 `internal/domain`의 애플리케이션 서비스에 `@Transactional`로 둔다.
 - 조회 전용 서비스는 `@Transactional(readOnly = true)`.
 - 적재는 500건 단위 청크마다 커밋한다. 한 건의 실패가 청크 전체를 되돌리지 않도록 건별 결과를 `stg_record`에 남긴다.
+- 반영 API(`VoyageIngestion`, `ActualIngestion`, `FxRateIngestion`)는 호출자의 트랜잭션에 참여하고, 레코드 한 건을 그 트랜잭션의 **savepoint** 안에서 처리한다(`platform.Savepoints`). PostgreSQL은 문 하나가 실패하면 트랜잭션 전체를 중단시키므로, 한 건의 DB 오류가 같은 청크의 다른 레코드를 되돌리지 않게 하려는 것이다. 예상되는 거부는 DB 오류에 기대지 않고 사전 검사로 판정한다. 규칙은 `docs/05-integration-batch.md` 4절의 "반영 API".
+    - Hibernate의 `JpaTransactionManager`는 `PROPAGATION_NESTED`를 지원하지 않는다(`HibernateJpaDialect`가 savepoint 관리자를 주지 않는다). 그래서 `Savepoints`는 트랜잭션에 묶인 JDBC 연결에서 직접 savepoint를 만든다. savepoint 안에서는 `JdbcClient`로만 쓴다. JPA 엔터티를 고치면 savepoint를 되돌려도 영속성 컨텍스트가 되돌아가지 않는다.
+    - 반영 API의 공개 메서드에는 `@Transactional`을 붙이지 않는다. 참여 중인 트랜잭션 경계 밖으로 예외가 나가면 Spring이 호출자의 트랜잭션 전체를 rollback-only로 표시하기 때문이다.
 - 낙관적 잠금: `row_version` 컬럼이 있는 엔터티는 `@Version`을 쓴다. 충돌은 `409 optimistic-lock`으로 응답한다.
 
 ## 7. 보안

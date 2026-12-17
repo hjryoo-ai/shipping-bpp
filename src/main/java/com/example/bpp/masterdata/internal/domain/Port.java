@@ -7,7 +7,7 @@ import jakarta.persistence.Id;
 import jakarta.persistence.Table;
 import org.hibernate.annotations.Immutable;
 
-/** Table {@code port}. Read only for now; how ports are created is decided in milestone M3. */
+/** Table {@code port}. Read only: ports are inserted with SQL, not through the API. */
 @Entity
 @Immutable
 @Table(name = "port")
