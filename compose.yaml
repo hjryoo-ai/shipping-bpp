@@ -1,0 +1,15 @@
+# Local development database only. Data is not persisted between container restarts.
+services:
+  db:
+    image: postgres:19
+    environment:
+      POSTGRES_DB: bpp
+      POSTGRES_USER: bpp
+      POSTGRES_PASSWORD: ${BPP_DB_PASSWORD:-bpp}
+    ports:
+      - "5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U bpp -d bpp"]
+      interval: 5s
+      timeout: 3s
+      retries: 10

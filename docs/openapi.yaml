@@ -1,0 +1,1034 @@
+openapi: 3.1.0
+info:
+  title: shipping-bpp API
+  version: 1.0.0
+  summary: Business planning and performance backend for a vehicle-carrier shipping business.
+  description: |
+    Contract for the shipping-bpp REST API. This file is the source of truth for request and
+    response shapes. Change this file first, then the code.
+
+    Conventions
+    - Decimal values (amounts, quantities, rates, KPIs) are JSON strings, never JSON numbers.
+    - A period is a month written as `yyyy-MM`.
+    - MONEY values in variance, KPI and voyage-result responses are in USD.
+    - Errors use RFC 9457 problem details with `type` = `urn:bpp:problem:<code>`.
+servers:
+  - url: /api/v1
+security:
+  - bearerAuth: [bpp.read]
+tags:
+  - name: masterdata
+  - name: planning
+  - name: deployment
+  - name: voyage
+  - name: performance
+  - name: closing
+  - name: integration
+  - name: jobs
+
+paths:
+  /vessels:
+    get:
+      tags: [masterdata]
+      operationId: listVessels
+      summary: List vessels
+      responses:
+        '200':
+          description: All vessels ordered by IMO number.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Vessel' }
+        default: { $ref: '#/components/responses/Problem' }
+    post:
+      tags: [masterdata]
+      operationId: createVessel
+      summary: Create a vessel
+      security: [{ bearerAuth: [bpp.masterdata.write] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/VesselInput' }
+      responses:
+        '201':
+          description: Created.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Vessel' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /trades:
+    get:
+      tags: [masterdata]
+      operationId: listTrades
+      summary: List trades
+      responses:
+        '200':
+          description: All trades ordered by code.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Trade' }
+        default: { $ref: '#/components/responses/Problem' }
+    post:
+      tags: [masterdata]
+      operationId: createTrade
+      summary: Create a trade
+      security: [{ bearerAuth: [bpp.masterdata.write] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TradeInput' }
+      responses:
+        '201':
+          description: Created.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Trade' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /accounts:
+    get:
+      tags: [masterdata]
+      operationId: listAccounts
+      summary: List accounts
+      responses:
+        '200':
+          description: The fixed account list ordered by sortOrder.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Account' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /fx-rate-sets:
+    get:
+      tags: [masterdata]
+      operationId: listFxRateSets
+      summary: List FX rate sets
+      responses:
+        '200':
+          description: All FX rate sets without their rates.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/FxRateSet' }
+        default: { $ref: '#/components/responses/Problem' }
+    post:
+      tags: [masterdata]
+      operationId: createFxRateSet
+      summary: Create an FX rate set
+      security: [{ bearerAuth: [bpp.masterdata.write] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/FxRateSetInput' }
+      responses:
+        '201':
+          description: Created.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/FxRateSet' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /fx-rate-sets/{fxRateSetId}/rates:
+    parameters:
+      - { $ref: '#/components/parameters/FxRateSetId' }
+    get:
+      tags: [masterdata]
+      operationId: listFxRates
+      summary: List the rates of an FX rate set
+      responses:
+        '200':
+          description: Rates ordered by period and currency.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/FxRate' }
+        default: { $ref: '#/components/responses/Problem' }
+    put:
+      tags: [masterdata]
+      operationId: putFxRates
+      summary: Upsert rates of an unlocked FX rate set
+      description: Fails with 409 when the set is locked (INV-M1).
+      security: [{ bearerAuth: [bpp.masterdata.write] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: array
+              minItems: 1
+              items: { $ref: '#/components/schemas/FxRate' }
+      responses:
+        '204': { description: Saved. }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /fuel-prices:
+    get:
+      tags: [masterdata]
+      operationId: listFuelPrices
+      summary: List fuel prices
+      parameters:
+        - { name: period, in: query, required: false, schema: { $ref: '#/components/schemas/Period' } }
+      responses:
+        '200':
+          description: Fuel prices ordered by period and grade.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/FuelPrice' }
+        default: { $ref: '#/components/responses/Problem' }
+    put:
+      tags: [masterdata]
+      operationId: putFuelPrices
+      summary: Upsert fuel prices
+      security: [{ bearerAuth: [bpp.masterdata.write] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: array
+              minItems: 1
+              items: { $ref: '#/components/schemas/FuelPrice' }
+      responses:
+        '204': { description: Saved. }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /plan-versions:
+    get:
+      tags: [planning]
+      operationId: listPlanVersions
+      summary: List plan versions
+      parameters:
+        - { name: fiscalYear, in: query, required: false, schema: { type: integer } }
+        - { name: status, in: query, required: false, schema: { $ref: '#/components/schemas/PlanVersionStatus' } }
+      responses:
+        '200':
+          description: Plan versions, newest first.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/PlanVersion' }
+        default: { $ref: '#/components/responses/Problem' }
+    post:
+      tags: [planning]
+      operationId: createPlanVersion
+      summary: Create a plan version, optionally as a copy of another
+      security: [{ bearerAuth: [bpp.plan.write] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PlanVersionInput' }
+      responses:
+        '201':
+          description: Created in status DRAFT.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PlanVersion' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /plan-versions/{planVersionId}:
+    parameters:
+      - { $ref: '#/components/parameters/PlanVersionId' }
+    get:
+      tags: [planning]
+      operationId: getPlanVersion
+      summary: Get a plan version
+      responses:
+        '200':
+          description: The plan version.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PlanVersion' }
+        default: { $ref: '#/components/responses/Problem' }
+    delete:
+      tags: [planning]
+      operationId: deletePlanVersion
+      summary: Delete a DRAFT plan version with its lines and deployment plan
+      security: [{ bearerAuth: [bpp.plan.write] }]
+      responses:
+        '204': { description: Deleted. }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /plan-versions/{planVersionId}/lines:
+    parameters:
+      - { $ref: '#/components/parameters/PlanVersionId' }
+    get:
+      tags: [planning]
+      operationId: listPlanLines
+      summary: List plan lines
+      parameters:
+        - { name: period, in: query, required: false, schema: { $ref: '#/components/schemas/Period' } }
+        - { name: tradeCode, in: query, required: false, schema: { type: string } }
+      responses:
+        '200':
+          description: Lines ordered by period, trade code and account sort order.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Line' }
+        default: { $ref: '#/components/responses/Problem' }
+    put:
+      tags: [planning]
+      operationId: putPlanLines
+      summary: Upsert plan lines of a DRAFT version
+      description: |
+        Only the listed lines change. A line with `value: null` is deleted.
+        All or nothing: one invalid line rejects the whole request with per-line errors.
+      security: [{ bearerAuth: [bpp.plan.write] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [lines]
+              properties:
+                lines:
+                  type: array
+                  minItems: 1
+                  maxItems: 5000
+                  items: { $ref: '#/components/schemas/LineInput' }
+      responses:
+        '204': { description: Saved. }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /plan-versions/{planVersionId}/confirm:
+    parameters:
+      - { $ref: '#/components/parameters/PlanVersionId' }
+    post:
+      tags: [planning]
+      operationId: confirmPlanVersion
+      summary: Confirm a plan version
+      description: Irreversible. Fails with 422 plan-version-not-confirmable when INV-P6 is not met.
+      security: [{ bearerAuth: [bpp.plan.confirm] }]
+      responses:
+        '200':
+          description: The confirmed plan version.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PlanVersion' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /plan-versions/{planVersionId}/deployment:
+    parameters:
+      - { $ref: '#/components/parameters/PlanVersionId' }
+    get:
+      tags: [deployment]
+      operationId: getDeployment
+      summary: Get the deployment plan of a version
+      parameters:
+        - { name: period, in: query, required: false, schema: { $ref: '#/components/schemas/Period' } }
+      responses:
+        '200':
+          description: Assignments ordered by period, vessel and trade.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/DeploymentAssignment' }
+        default: { $ref: '#/components/responses/Problem' }
+    put:
+      tags: [deployment]
+      operationId: putDeployment
+      summary: Replace the deployment plan for the listed periods
+      description: |
+        Replaces every assignment of the periods that appear in the request, then rewrites the
+        CAP_CEU plan lines of those periods (INV-D3). DRAFT versions only.
+      security: [{ bearerAuth: [bpp.plan.write] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [assignments]
+              properties:
+                assignments:
+                  type: array
+                  minItems: 1
+                  items: { $ref: '#/components/schemas/DeploymentAssignmentInput' }
+      responses:
+        '204': { description: Saved. }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /plan-versions/{planVersionId}/deployment/optimize:
+    parameters:
+      - { $ref: '#/components/parameters/PlanVersionId' }
+    post:
+      tags: [deployment]
+      operationId: optimizeDeployment
+      summary: Run the deployment optimizer for a DRAFT version
+      description: Starts a job. On success the result is saved like a PUT on the deployment plan.
+      security: [{ bearerAuth: [bpp.plan.write] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [periods]
+              properties:
+                periods:
+                  type: array
+                  minItems: 1
+                  maxItems: 12
+                  items: { $ref: '#/components/schemas/Period' }
+      responses:
+        '202': { $ref: '#/components/responses/JobAccepted' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /jobs/{jobId}:
+    get:
+      tags: [jobs]
+      operationId: getJob
+      summary: Get the state of a job
+      parameters:
+        - { name: jobId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200':
+          description: The job.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Job' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /voyages:
+    get:
+      tags: [voyage]
+      operationId: listVoyages
+      summary: List voyages
+      parameters:
+        - { name: tradeCode, in: query, required: false, schema: { type: string } }
+        - { name: departureFrom, in: query, required: false, schema: { type: string, format: date } }
+        - { name: departureTo, in: query, required: false, schema: { type: string, format: date } }
+        - { name: page, in: query, required: false, schema: { type: integer, minimum: 0, default: 0 } }
+        - { name: size, in: query, required: false, schema: { type: integer, minimum: 1, maximum: 200, default: 50 } }
+      responses:
+        '200':
+          description: One page of voyages ordered by departure date, newest first.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, page, size, totalItems]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: '#/components/schemas/Voyage' }
+                  page: { type: integer }
+                  size: { type: integer }
+                  totalItems: { type: integer }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /voyages/{voyageId}:
+    parameters:
+      - { $ref: '#/components/parameters/VoyageId' }
+    get:
+      tags: [voyage]
+      operationId: getVoyage
+      summary: Get a voyage
+      responses:
+        '200':
+          description: The voyage.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Voyage' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /voyages/{voyageId}/estimate:
+    parameters:
+      - { $ref: '#/components/parameters/VoyageId' }
+    put:
+      tags: [voyage]
+      operationId: putVoyageEstimate
+      summary: Replace the estimate of a voyage
+      security: [{ bearerAuth: [bpp.plan.write] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/VoyageEstimateInput' }
+      responses:
+        '204': { description: Saved. }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /voyages/{voyageId}/result:
+    parameters:
+      - { $ref: '#/components/parameters/VoyageId' }
+    get:
+      tags: [performance]
+      operationId: getVoyageResult
+      summary: Get the estimated and actual result of a voyage
+      parameters:
+        - name: planVersionId
+          in: query
+          required: true
+          description: Selects the FX rate set used for conversion to USD.
+          schema: { type: integer, format: int64 }
+      responses:
+        '200':
+          description: Estimate and actual side by side.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/VoyageResult' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /performance/variance:
+    get:
+      tags: [performance]
+      operationId: getVariance
+      summary: Plan versus actual by period, trade and account
+      parameters:
+        - { $ref: '#/components/parameters/PlanVersionIdQuery' }
+        - { $ref: '#/components/parameters/FromPeriod' }
+        - { $ref: '#/components/parameters/ToPeriod' }
+        - { name: tradeCode, in: query, required: false, schema: { type: string } }
+      responses:
+        '200':
+          description: Variance rows. Closed periods are read from the close snapshot.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/VarianceRow' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /performance/kpis:
+    get:
+      tags: [performance]
+      operationId: getKpis
+      summary: KPIs by period for one trade or for all trades
+      parameters:
+        - { $ref: '#/components/parameters/PlanVersionIdQuery' }
+        - { $ref: '#/components/parameters/FromPeriod' }
+        - { $ref: '#/components/parameters/ToPeriod' }
+        - name: tradeCode
+          in: query
+          required: false
+          description: Omit for all trades combined.
+          schema: { type: string }
+      responses:
+        '200':
+          description: One row per period and KPI.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/KpiRow' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /closings/{period}:
+    parameters:
+      - name: period
+        in: path
+        required: true
+        schema: { $ref: '#/components/schemas/Period' }
+    get:
+      tags: [closing]
+      operationId: getClosing
+      summary: Get the close state of a period
+      responses:
+        '200':
+          description: The close state. A period that was never closed has status OPEN.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Closing' }
+        default: { $ref: '#/components/responses/Problem' }
+    post:
+      tags: [closing]
+      operationId: closePeriod
+      summary: Start the month-end close of a period
+      security: [{ bearerAuth: [bpp.close] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [planVersionId]
+              properties:
+                planVersionId: { type: integer, format: int64 }
+      responses:
+        '202': { $ref: '#/components/responses/JobAccepted' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /integration/loads:
+    get:
+      tags: [integration]
+      operationId: listLoads
+      summary: List load batches
+      parameters:
+        - { name: source, in: query, required: false, schema: { $ref: '#/components/schemas/SourceSystem' } }
+        - { name: status, in: query, required: false, schema: { $ref: '#/components/schemas/LoadStatus' } }
+        - { name: page, in: query, required: false, schema: { type: integer, minimum: 0, default: 0 } }
+        - { name: size, in: query, required: false, schema: { type: integer, minimum: 1, maximum: 200, default: 50 } }
+      responses:
+        '200':
+          description: One page of load batches, newest first.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, page, size, totalItems]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: '#/components/schemas/LoadBatch' }
+                  page: { type: integer }
+                  size: { type: integer }
+                  totalItems: { type: integer }
+        default: { $ref: '#/components/responses/Problem' }
+    post:
+      tags: [integration]
+      operationId: startLoad
+      summary: Start a load from one source and feed
+      security: [{ bearerAuth: [bpp.integration] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [source, feed]
+              properties:
+                source: { $ref: '#/components/schemas/SourceSystem' }
+                feed: { $ref: '#/components/schemas/Feed' }
+      responses:
+        '202': { $ref: '#/components/responses/JobAccepted' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /integration/loads/{loadBatchId}:
+    get:
+      tags: [integration]
+      operationId: getLoad
+      summary: Get a load batch with its rejected records
+      parameters:
+        - { name: loadBatchId, in: path, required: true, schema: { type: integer, format: int64 } }
+      responses:
+        '200':
+          description: The load batch.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/LoadBatchDetail' }
+        default: { $ref: '#/components/responses/Problem' }
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+
+  parameters:
+    PlanVersionId:
+      name: planVersionId
+      in: path
+      required: true
+      schema: { type: integer, format: int64 }
+    PlanVersionIdQuery:
+      name: planVersionId
+      in: query
+      required: true
+      schema: { type: integer, format: int64 }
+    FxRateSetId:
+      name: fxRateSetId
+      in: path
+      required: true
+      schema: { type: integer, format: int64 }
+    VoyageId:
+      name: voyageId
+      in: path
+      required: true
+      schema: { type: integer, format: int64 }
+    FromPeriod:
+      name: from
+      in: query
+      required: true
+      schema: { $ref: '#/components/schemas/Period' }
+    ToPeriod:
+      name: to
+      in: query
+      required: true
+      description: Inclusive. At most 12 months after `from`.
+      schema: { $ref: '#/components/schemas/Period' }
+
+  responses:
+    Problem:
+      description: Any error, as an RFC 9457 problem detail.
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    JobAccepted:
+      description: The job was accepted. Poll the Location URL for its state.
+      headers:
+        Location:
+          description: URL of the job resource.
+          schema: { type: string }
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Job' }
+
+  schemas:
+    Period:
+      type: string
+      pattern: '^\d{4}-(0[1-9]|1[0-2])$'
+      examples: ['2027-01']
+    Decimal:
+      type: string
+      pattern: '^-?\d+(\.\d+)?$'
+      examples: ['9600000.00']
+    Currency:
+      type: string
+      pattern: '^[A-Z]{3}$'
+      examples: [USD]
+    PlanVersionStatus:
+      type: string
+      enum: [DRAFT, CONFIRMED]
+    SourceSystem:
+      type: string
+      enum: [OPS, CARGO, FINANCE, CRM, MARKET]
+    Feed:
+      type: string
+      enum: [VOYAGES, ACTUALS, FX_RATES]
+    LoadStatus:
+      type: string
+      enum: [RECEIVING, STAGED, APPLIED, RECON_FAILED, FAILED]
+
+    Problem:
+      type: object
+      required: [type, title, status, code]
+      properties:
+        type: { type: string, examples: ['urn:bpp:problem:plan-version-not-draft'] }
+        title: { type: string }
+        status: { type: integer }
+        detail: { type: string }
+        instance: { type: string }
+        code: { type: string, examples: [plan-version-not-draft] }
+        errors:
+          type: array
+          items:
+            type: object
+            required: [message]
+            properties:
+              pointer: { type: string, description: JSON pointer or field name the error refers to. }
+              message: { type: string }
+
+    Vessel:
+      type: object
+      required: [id, imoNumber, name, capacityCeu, ownership, active]
+      properties:
+        id: { type: integer, format: int64 }
+        imoNumber: { type: string, pattern: '^[0-9]{7}$' }
+        name: { type: string, maxLength: 100 }
+        capacityCeu: { type: integer, minimum: 1 }
+        ownership: { type: string, enum: [OWNED, CHARTERED] }
+        active: { type: boolean }
+    VesselInput:
+      type: object
+      required: [imoNumber, name, capacityCeu, ownership]
+      properties:
+        imoNumber: { type: string, pattern: '^[0-9]{7}$' }
+        name: { type: string, maxLength: 100 }
+        capacityCeu: { type: integer, minimum: 1 }
+        ownership: { type: string, enum: [OWNED, CHARTERED] }
+
+    Trade:
+      type: object
+      required: [id, code, name, originRegion, destinationRegion, active]
+      properties:
+        id: { type: integer, format: int64 }
+        code: { type: string, pattern: '^[A-Z0-9-]{2,20}$' }
+        name: { type: string, maxLength: 100 }
+        originRegion: { type: string, maxLength: 40 }
+        destinationRegion: { type: string, maxLength: 40 }
+        roundVoyageDays: { type: [integer, 'null'], minimum: 1 }
+        active: { type: boolean }
+    TradeInput:
+      type: object
+      required: [code, name, originRegion, destinationRegion]
+      properties:
+        code: { type: string, pattern: '^[A-Z0-9-]{2,20}$' }
+        name: { type: string, maxLength: 100 }
+        originRegion: { type: string, maxLength: 40 }
+        destinationRegion: { type: string, maxLength: 40 }
+        roundVoyageDays: { type: [integer, 'null'], minimum: 1 }
+
+    Account:
+      type: object
+      required: [code, name, type, unit, sortOrder]
+      properties:
+        code: { type: string, examples: [REV_FREIGHT] }
+        name: { type: string }
+        type: { type: string, enum: [VOLUME, CAPACITY, DAYS, REVENUE, COST] }
+        unit: { type: string, enum: [CEU, DAY, MONEY] }
+        costClass: { type: [string, 'null'], enum: [VOYAGE, VESSEL, null] }
+        sortOrder: { type: integer }
+
+    FxRateSet:
+      type: object
+      required: [id, code, locked]
+      properties:
+        id: { type: integer, format: int64 }
+        code: { type: string, maxLength: 40 }
+        description: { type: [string, 'null'], maxLength: 200 }
+        locked: { type: boolean }
+    FxRateSetInput:
+      type: object
+      required: [code]
+      properties:
+        code: { type: string, maxLength: 40 }
+        description: { type: [string, 'null'], maxLength: 200 }
+    FxRate:
+      type: object
+      required: [period, currency, rateToUsd]
+      properties:
+        period: { $ref: '#/components/schemas/Period' }
+        currency: { $ref: '#/components/schemas/Currency' }
+        rateToUsd: { $ref: '#/components/schemas/Decimal' }
+    FuelPrice:
+      type: object
+      required: [period, fuelGrade, priceUsdPerTon]
+      properties:
+        period: { $ref: '#/components/schemas/Period' }
+        fuelGrade: { type: string, enum: [HFO, VLSFO, MGO, LNG] }
+        priceUsdPerTon: { $ref: '#/components/schemas/Decimal' }
+
+    PlanVersion:
+      type: object
+      required: [id, code, type, fiscalYear, status, fxRateSetId, createdBy, createdAt]
+      properties:
+        id: { type: integer, format: int64 }
+        code: { type: string, pattern: '^[A-Z0-9-]{3,40}$' }
+        type: { type: string, enum: [BUDGET, FORECAST] }
+        fiscalYear: { type: integer }
+        status: { $ref: '#/components/schemas/PlanVersionStatus' }
+        baseVersionId: { type: [integer, 'null'], format: int64 }
+        fxRateSetId: { type: integer, format: int64 }
+        description: { type: [string, 'null'], maxLength: 200 }
+        createdBy: { type: string }
+        createdAt: { type: string, format: date-time }
+        confirmedBy: { type: [string, 'null'] }
+        confirmedAt: { type: [string, 'null'], format: date-time }
+    PlanVersionInput:
+      type: object
+      required: [code, type, fiscalYear]
+      description: |
+        Give `baseVersionId` to copy lines and the deployment plan from another version.
+        `fxRateSetId` is required unless `baseVersionId` is given.
+      properties:
+        code: { type: string, pattern: '^[A-Z0-9-]{3,40}$' }
+        type: { type: string, enum: [BUDGET, FORECAST] }
+        fiscalYear: { type: integer, minimum: 2000, maximum: 2100 }
+        baseVersionId: { type: [integer, 'null'], format: int64 }
+        fxRateSetId: { type: [integer, 'null'], format: int64 }
+        description: { type: [string, 'null'], maxLength: 200 }
+
+    Line:
+      type: object
+      required: [period, tradeCode, accountCode, value]
+      properties:
+        period: { $ref: '#/components/schemas/Period' }
+        tradeCode: { type: string }
+        accountCode: { type: string }
+        value: { $ref: '#/components/schemas/Decimal' }
+        currency:
+          oneOf:
+            - { $ref: '#/components/schemas/Currency' }
+            - { type: 'null' }
+    LineInput:
+      type: object
+      required: [period, tradeCode, accountCode, value]
+      properties:
+        period: { $ref: '#/components/schemas/Period' }
+        tradeCode: { type: string }
+        accountCode: { type: string }
+        value:
+          description: Null deletes the line.
+          oneOf:
+            - { $ref: '#/components/schemas/Decimal' }
+            - { type: 'null' }
+        currency:
+          oneOf:
+            - { $ref: '#/components/schemas/Currency' }
+            - { type: 'null' }
+
+    DeploymentAssignment:
+      type: object
+      required: [period, vesselImoNumber, tradeCode, voyages, capacityCeu, source]
+      properties:
+        period: { $ref: '#/components/schemas/Period' }
+        vesselImoNumber: { type: string, pattern: '^[0-9]{7}$' }
+        tradeCode: { type: string }
+        voyages: { $ref: '#/components/schemas/Decimal' }
+        capacityCeu: { $ref: '#/components/schemas/Decimal' }
+        source: { type: string, enum: [MANUAL, OPTIMIZER] }
+    DeploymentAssignmentInput:
+      type: object
+      required: [period, vesselImoNumber, tradeCode, voyages]
+      properties:
+        period: { $ref: '#/components/schemas/Period' }
+        vesselImoNumber: { type: string, pattern: '^[0-9]{7}$' }
+        tradeCode: { type: string }
+        voyages: { $ref: '#/components/schemas/Decimal' }
+
+    Job:
+      type: object
+      required: [id, type, status, createdAt]
+      properties:
+        id: { type: string, format: uuid }
+        type: { type: string, enum: [LOAD, OPTIMIZE_DEPLOYMENT, MONTH_END_CLOSE] }
+        status: { type: string, enum: [QUEUED, RUNNING, SUCCEEDED, FAILED] }
+        createdAt: { type: string, format: date-time }
+        startedAt: { type: [string, 'null'], format: date-time }
+        finishedAt: { type: [string, 'null'], format: date-time }
+        errorMessage: { type: [string, 'null'] }
+        result:
+          description: Job-specific result, for example the load batch id.
+          type: [object, 'null']
+          additionalProperties: true
+
+    Voyage:
+      type: object
+      required: [id, voyageNo, vesselImoNumber, tradeCode, departureDate, arrivalDate, status]
+      properties:
+        id: { type: integer, format: int64 }
+        voyageNo: { type: string }
+        vesselImoNumber: { type: string }
+        tradeCode: { type: string }
+        loadPort: { type: [string, 'null'], description: UN/LOCODE. }
+        dischargePort: { type: [string, 'null'], description: UN/LOCODE. }
+        departureDate: { type: string, format: date }
+        arrivalDate: { type: string, format: date }
+        status: { type: string, enum: [PLANNED, SAILING, COMPLETED, CANCELLED] }
+
+    VoyageEstimateInput:
+      type: object
+      required: [lines]
+      description: Replaces the whole estimate. Give COST_BUNKER either as a line or as `bunker`, not both.
+      properties:
+        lines:
+          type: array
+          items:
+            type: object
+            required: [accountCode, value]
+            properties:
+              accountCode: { type: string }
+              value: { $ref: '#/components/schemas/Decimal' }
+              currency:
+                oneOf:
+                  - { $ref: '#/components/schemas/Currency' }
+                  - { type: 'null' }
+        bunker:
+          type: object
+          required: [tons, fuelGrade]
+          description: Bunker consumption, converted with the fuel price of the departure month (INV-V1).
+          properties:
+            tons: { $ref: '#/components/schemas/Decimal' }
+            fuelGrade: { type: string, enum: [HFO, VLSFO, MGO, LNG] }
+
+    VoyageResult:
+      type: object
+      required: [voyageId, estimate, actual]
+      properties:
+        voyageId: { type: integer, format: int64 }
+        estimate: { $ref: '#/components/schemas/VoyageFigures' }
+        actual: { $ref: '#/components/schemas/VoyageFigures' }
+    VoyageFigures:
+      type: object
+      required: [revenue, voyageCost, vesselCost, result]
+      description: All money in USD. Undefined ratios are null.
+      properties:
+        revenue: { $ref: '#/components/schemas/Decimal' }
+        voyageCost: { $ref: '#/components/schemas/Decimal' }
+        vesselCost: { $ref: '#/components/schemas/Decimal' }
+        result: { $ref: '#/components/schemas/Decimal' }
+        days: { $ref: '#/components/schemas/NullableDecimal' }
+        resultPerDay: { $ref: '#/components/schemas/NullableDecimal' }
+        tcePerDay: { $ref: '#/components/schemas/NullableDecimal' }
+        utilization: { $ref: '#/components/schemas/NullableDecimal' }
+    NullableDecimal:
+      oneOf:
+        - { $ref: '#/components/schemas/Decimal' }
+        - { type: 'null' }
+
+    VarianceRow:
+      type: object
+      required: [period, tradeCode, accountCode, planValue, actualValue, variance]
+      properties:
+        period: { $ref: '#/components/schemas/Period' }
+        tradeCode: { type: string }
+        accountCode: { type: string }
+        planValue: { $ref: '#/components/schemas/Decimal' }
+        actualValue: { $ref: '#/components/schemas/Decimal' }
+        variance: { $ref: '#/components/schemas/Decimal' }
+        variancePct: { $ref: '#/components/schemas/NullableDecimal' }
+
+    KpiRow:
+      type: object
+      required: [period, kpiCode]
+      properties:
+        period: { $ref: '#/components/schemas/Period' }
+        tradeCode: { type: [string, 'null'], description: Null for all trades combined. }
+        kpiCode:
+          type: string
+          enum: [UTILIZATION, NET_FREIGHT_PER_CEU, OPERATING_RESULT, RESULT_PER_DAY, TCE_PER_DAY, BUNKER_COST_PER_CEU]
+        planValue: { $ref: '#/components/schemas/NullableDecimal' }
+        actualValue: { $ref: '#/components/schemas/NullableDecimal' }
+
+    Closing:
+      type: object
+      required: [period, status]
+      properties:
+        period: { $ref: '#/components/schemas/Period' }
+        status: { type: string, enum: [OPEN, CLOSING, CLOSED] }
+        planVersionId: { type: [integer, 'null'], format: int64 }
+        closedBy: { type: [string, 'null'] }
+        closedAt: { type: [string, 'null'], format: date-time }
+
+    LoadBatch:
+      type: object
+      required: [id, source, feed, status, receivedCount, appliedCount, skippedCount, rejectedCount, startedAt]
+      properties:
+        id: { type: integer, format: int64 }
+        source: { $ref: '#/components/schemas/SourceSystem' }
+        feed: { $ref: '#/components/schemas/Feed' }
+        status: { $ref: '#/components/schemas/LoadStatus' }
+        receivedCount: { type: integer }
+        appliedCount: { type: integer }
+        skippedCount: { type: integer }
+        rejectedCount: { type: integer }
+        controlCount: { type: [integer, 'null'] }
+        controlTotal: { $ref: '#/components/schemas/NullableDecimal' }
+        stagedTotal: { $ref: '#/components/schemas/NullableDecimal' }
+        startedAt: { type: string, format: date-time }
+        finishedAt: { type: [string, 'null'], format: date-time }
+    LoadBatchDetail:
+      allOf:
+        - { $ref: '#/components/schemas/LoadBatch' }
+        - type: object
+          properties:
+            rejected:
+              type: array
+              description: At most the first 200 rejected records.
+              items:
+                type: object
+                required: [sourceKey, reason]
+                properties:
+                  sourceKey: { type: string }
+                  reason: { type: string, enum: [PERIOD_CLOSED, UNKNOWN_REFERENCE, INVALID_CURRENCY, INVALID_PAYLOAD] }
+                  detail: { type: [string, 'null'] }

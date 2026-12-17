@@ -1,0 +1,7 @@
+# Local profile: database from compose.yaml. Security for this profile is set up in milestone M1
+# (symmetric-key JWT from the BPP_LOCAL_JWT_SECRET environment variable).
+spring:
+  datasource:
+    url: jdbc:postgresql://localhost:5432/bpp
+    username: bpp
+    password: ${BPP_DB_PASSWORD:bpp}

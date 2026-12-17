@@ -1,0 +1,138 @@
+# 03. 데이터베이스
+
+스키마의 기준은 `src/main/resources/db/migration/V1__baseline.sql`이다. 이 문서는 그 파일을 읽는 방법과 지켜야 할 규칙을 설명한다. 둘이 어긋나면 SQL 파일이 맞고 이 문서를 고친다.
+
+`V1__baseline.sql`, 골든 데이터, 기준 SQL 두 개는 PostgreSQL 19.0 엔진(PGlite, 인프로세스 빌드)에서 실행해 확인했다. 서버로 띄운 PostgreSQL에서의 확인은 M0에서 한다.
+
+## 1. 규칙
+
+- 테이블마다 소유 모듈이 하나다. 소유 모듈만 그 테이블에 쓴다.
+- 시각은 `timestamptz`, 값은 UTC로 쓴다.
+- 월(`period`)은 그 달 1일의 `date`다. `check (extract(day from period) = 1)`이 강제한다.
+- 측정값은 `numeric(19,4)`의 `value` 컬럼에 둔다. `currency`는 계정 단위가 `MONEY`일 때만 값이 있다.
+- 상태와 분류는 `varchar` + `check`로 둔다. DB enum 타입은 쓰지 않는다.
+- 기본 키는 `bigint generated always as identity`다. 예외는 `job.id`(`uuid`)와 자연 키를 쓰는 테이블이다.
+- 모듈 경계를 넘는 외래 키는 기준정보(`vessel`, `trade`, `port`, `account`, `fx_rate_set`), `plan_version`, `voyage`, `job`을 가리키는 것만 둔다. `actual_line.load_batch_id`는 외래 키가 아니라 참조 번호다.
+
+## 2. 테이블
+
+| 모듈 | 테이블 | 한 줄의 뜻 | 유일 조건 |
+| --- | --- | --- | --- |
+| platform | `job` | 비동기 작업 하나 | `id` |
+| platform | `audit_log` | 감사 기록 하나 | `id` |
+| masterdata | `vessel` | 선박 | `imo_number` |
+| masterdata | `trade` | 항로 | `code` |
+| masterdata | `port` | 항구 | `unlocode` |
+| masterdata | `account` | 계정. 10줄 고정 | `code` |
+| masterdata | `fx_rate_set` | 환율표 | `code` |
+| masterdata | `fx_rate` | 환율표의 월·통화별 환율 | (`fx_rate_set_id`, `period`, `currency`) |
+| masterdata | `fuel_price` | 월·등급별 연료 단가 | (`period`, `fuel_grade`) |
+| planning | `plan_version` | 계획 버전 | `code` |
+| planning | `plan_line` | 계획 수치 | (`plan_version_id`, `period`, `trade_id`, `account_id`) |
+| voyage | `voyage` | 항차 | `voyage_no`, (`source_system`, `source_key`) |
+| voyage | `voyage_estimate_line` | 항차 예상 채산의 계정별 값 | (`voyage_id`, `account_id`) |
+| deployment | `deployment_assignment` | 배선 계획 한 줄 | (`plan_version_id`, `period`, `vessel_id`, `trade_id`) |
+| performance | `actual_line` | 실적 수치 | (`source_system`, `source_key`) |
+| performance | `period_close` | 월 마감 상태. 줄이 없으면 열린 월 | `period` |
+| performance | `close_variance` | 마감 때 고정한 계획·실적 값 | (`period`, `plan_version_id`, `trade_id`, `account_id`) |
+| performance | `close_kpi` | 마감 때 고정한 지표. `trade_id`가 `null`이면 전체 | (`period`, `plan_version_id`, `trade_id`, `kpi_code`), `null`도 같은 값으로 취급 |
+| integration | `load_batch` | 적재 배치 하나 | `id` |
+| integration | `stg_record` | 받은 원본 레코드 하나 | (`load_batch_id`, `source_key`) |
+| integration | `feed_cursor` | 원천과 피드별 마지막 커서 | (`source_system`, `feed`) |
+
+```mermaid
+erDiagram
+    FX_RATE_SET ||--o{ FX_RATE : has
+    FX_RATE_SET ||--o{ PLAN_VERSION : pins
+    PLAN_VERSION ||--o{ PLAN_LINE : contains
+    PLAN_VERSION ||--o{ DEPLOYMENT_ASSIGNMENT : contains
+    PLAN_VERSION ||--o{ PERIOD_CLOSE : baselines
+    TRADE ||--o{ PLAN_LINE : scopes
+    ACCOUNT ||--o{ PLAN_LINE : measures
+    TRADE ||--o{ ACTUAL_LINE : scopes
+    ACCOUNT ||--o{ ACTUAL_LINE : measures
+    VOYAGE |o--o{ ACTUAL_LINE : details
+    VESSEL ||--o{ VOYAGE : sails
+    TRADE ||--o{ VOYAGE : routes
+    VOYAGE ||--o{ VOYAGE_ESTIMATE_LINE : estimates
+    ACCOUNT ||--o{ VOYAGE_ESTIMATE_LINE : measures
+    VESSEL ||--o{ DEPLOYMENT_ASSIGNMENT : assigned
+    TRADE ||--o{ DEPLOYMENT_ASSIGNMENT : served
+    PERIOD_CLOSE ||--o{ CLOSE_VARIANCE : freezes
+    PERIOD_CLOSE ||--o{ CLOSE_KPI : freezes
+    LOAD_BATCH ||--o{ STG_RECORD : stages
+```
+
+## 3. DB가 직접 지키는 규칙
+
+애플리케이션 검증이 1차 방어선이고 아래는 2차 방어선이다. 둘 다 있어야 한다.
+
+| 규칙 | 수단 |
+| --- | --- |
+| INV-P1 확정 버전과 수치의 불변 | 트리거 `trg_plan_version_guard`, `trg_plan_line_guard`. 위반 시 SQLSTATE `23514` |
+| 확정 상태와 확정 정보의 일치 | `ck_plan_version_confirmed` |
+| INV-P3 계획 수치의 유일성 | `uq_plan_line` |
+| INV-A1 실적의 원천 유일성 | `uq_actual_line_source` |
+| 비용 계정만 비용 분류를 가짐 | `ck_account_cost_class` |
+| 금액 계정만 단위가 `MONEY` | `ck_account_unit` |
+| 마감 상태와 마감 정보의 일치 | `ck_period_close_closed` |
+| 전체 범위 지표의 유일성 | `uq_close_kpi` (`unique nulls not distinct`) |
+| 거부된 레코드에는 사유가 있음 | `ck_stg_record_reject` |
+
+트리거가 올린 `23514`는 애플리케이션 버그 신호다. 정상 경로에서는 애플리케이션 검증이 먼저 `409`로 응답하므로 트리거까지 가지 않는다. 트리거 오류는 `500`으로 두고 로그에 남긴다.
+
+## 4. 읽기 모델
+
+다른 모듈의 테이블을 직접 읽지 않는다는 규칙의 유일한 예외다.
+
+- `performance` 모듈의 **읽기 전용** 집계 SQL은 `plan_line`, `plan_version`, `fx_rate`, `account`, `trade`, `voyage`, `voyage_estimate_line`, `vessel`을 조인할 수 있다.
+- 쓰기는 예외가 없다. `performance`가 `plan_line`에 쓰는 일은 없다.
+- 집계 SQL은 `JdbcClient`와 이름 있는 파라미터로 작성하고 `internal/persistence`에 둔다. JPA 엔터티로 집계하지 않는다.
+
+기준 SQL:
+
+| 파일 | 용도 |
+| --- | --- |
+| `docs/sql/variance.sql` | 계획 대비 실적 차이. 지표도 이 결과에서 계산 |
+| `docs/sql/actual-upsert.sql` | 실적 한 줄의 멱등 upsert |
+
+기준 SQL과 다른 결과를 내는 구현은 버그다. 성능을 위해 고칠 수 있지만 `docs/06-testing.md`의 골든 값이 그대로 나와야 한다.
+
+## 5. 매핑
+
+| DB | Java | 방법 |
+| --- | --- | --- |
+| `period date` | `Period` | `AttributeConverter<Period, LocalDate>` |
+| `value numeric(19,4)` + `currency` | `LineValue` | 엔터티는 `BigDecimal value`와 `String currency`를 갖고, 도메인으로 나올 때 계정 단위를 보고 `Quantity` 또는 `Amount`로 만든다 |
+| 상태 `varchar` | `enum` | `@Enumerated(EnumType.STRING)` |
+| `row_version bigint` | `long` | `@Version` |
+| `jsonb` | `record` 또는 `Map` | `@JdbcTypeCode(SqlTypes.JSON)` |
+| `timestamptz` | `Instant` | |
+
+- `spring.jpa.hibernate.ddl-auto=validate`로 엔터티와 스키마의 불일치를 시작할 때 잡는다.
+- `spring.jpa.open-in-view=false`.
+- 엔터티에 `equals`와 `hashCode`를 식별자 기준으로 직접 구현한다. Lombok은 쓰지 않는다.
+
+## 6. 마이그레이션
+
+- Flyway가 `src/main/resources/db/migration`의 파일을 순서대로 적용한다.
+- 파일 이름은 `V<번호>__<snake_case 설명>.sql`.
+- M1을 마치기 전까지는 `V1__baseline.sql`을 직접 고칠 수 있다. 그 뒤로는 적용된 파일을 고치지 않고 새 번호의 파일을 추가한다.
+- Spring Batch의 메타 테이블은 손으로 쓰지 않는다. M3에서 의존성으로 받은 `spring-batch-core` jar 안의 `schema-postgresql.sql`을 그대로 복사해 `V2__spring_batch_metadata.sql`로 추가하고, `spring.batch.jdbc.initialize-schema=never`로 둔다.
+- 스키마를 바꾸면 이 문서의 표와 ERD를 같은 변경에서 고친다.
+
+## 7. 인덱스
+
+기본 키와 유일 조건이 만드는 인덱스 외에 아래가 있다.
+
+| 인덱스 | 쓰는 조회 |
+| --- | --- |
+| `ix_actual_line_period` (`period`, `trade_id`, `account_id`) | 차이 조회 |
+| `ix_actual_line_voyage` (`voyage_id`, 부분 인덱스) | 항차 채산 |
+| `ix_voyage_trade_departure` (`trade_id`, `departure_date`) | 항차 목록 |
+| `ix_load_batch_source` (`source_system`, `feed`, `started_at desc`) | 적재 이력, 마감 선행 조건 |
+| `ix_stg_record_status` (`load_batch_id`, `status`) | 청크 처리 |
+| `ix_job_status_created` (`status`, `created_at`) | 작업 조회, 재시작 정리 |
+| `ix_audit_log_entity` (`entity_type`, `entity_id`) | 감사 조회 |
+
+`plan_line`의 조회는 유일 조건 인덱스(`plan_version_id`로 시작)가 처리한다. 인덱스를 더할 때는 실행 계획으로 필요를 확인한 뒤 더한다.

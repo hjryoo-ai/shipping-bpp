@@ -1,0 +1,4 @@
+{"sourceKey":"o-eu-cap-1","updatedAt":"2027-02-02T00:00:00Z","deleted":false,"period":"2027-01","tradeCode":"KR-EU","voyageNo":null,"accountCode":"CAP_CEU","value":"15000","currency":null}
+{"sourceKey":"o-eu-days-1","updatedAt":"2027-02-02T00:00:00Z","deleted":false,"period":"2027-01","tradeCode":"KR-EU","voyageNo":null,"accountCode":"DAYS_VOYAGE","value":"124","currency":null}
+{"sourceKey":"o-na-cap-1","updatedAt":"2027-02-02T00:00:00Z","deleted":false,"period":"2027-01","tradeCode":"KR-NA","voyageNo":null,"accountCode":"CAP_CEU","value":"10000","currency":null}
+{"sourceKey":"o-na-days-1","updatedAt":"2027-02-02T00:00:00Z","deleted":false,"period":"2027-01","tradeCode":"KR-NA","voyageNo":null,"accountCode":"DAYS_VOYAGE","value":"88","currency":null}

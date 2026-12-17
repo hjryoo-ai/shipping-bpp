@@ -1,0 +1,266 @@
+# 02. 도메인 모델
+
+계획과 실적을 "월 × 항로 × 계정"이라는 같은 모양의 줄로 다룬다. 차이 분석은 두 줄 집합의 대조이고, 지표는 계정별 합계에서 계산한다.
+
+불변 규칙에는 번호(`INV-…`)가 있다. 규칙마다 최소 하나의 테스트가 있어야 하며, 테스트 이름이나 `@DisplayName`에 규칙 번호를 적는다.
+
+## 1. 값 타입 (`shared`)
+
+| 타입 | 정의 | 규칙 |
+| --- | --- | --- |
+| `Money` | `record Money(BigDecimal amount, Currency currency)` | 생성 시 통화의 기본 소수 자리(`Currency.getDefaultFractionDigits()`)로 `HALF_UP` 정규화. 통화가 다른 값끼리 더하거나 빼면 예외 |
+| `Period` | `record Period(YearMonth value)` | API 표기는 `yyyy-MM`. DB에는 그 달 1일(`date`)로 저장 |
+| `LineValue` | `sealed interface LineValue permits Quantity, Amount` | 계정 단위가 `MONEY`면 `Amount(Money)`, `CEU`나 `DAY`면 `Quantity(BigDecimal)` |
+
+```java
+public sealed interface LineValue permits Quantity, Amount {
+    BigDecimal number();
+}
+public record Quantity(BigDecimal number) implements LineValue {}
+public record Amount(Money money) implements LineValue {
+    public BigDecimal number() { return money.amount(); }
+}
+
+static String currencyOf(LineValue value) {
+    return switch (value) {
+        case Quantity _ -> null;
+        case Amount(Money money) -> money.currency().getCurrencyCode();
+    };
+}
+```
+
+### 반올림
+
+| 값 | 규칙 |
+| --- | --- |
+| 금액 | 통화의 기본 소수 자리, `HALF_UP` |
+| USD 환산 | **줄 하나씩** `금액 × rate_to_usd`를 소수 2자리 `HALF_UP`으로 만든 뒤 합산. USD 줄은 환산하지 않음 |
+| 수량(CEU, 일수) | 저장은 소수 4자리까지, API 출력은 소수 2자리 |
+| 비율 지표 | 소수 4자리 `HALF_UP` |
+| 단가·일당 지표 | 소수 2자리 `HALF_UP` |
+| 차이율(%) | `(실적 − 계획) ÷ |계획| × 100`, 소수 2자리 `HALF_UP`. 계획이 0이면 `null` |
+
+합산 뒤 환산하면 결과가 달라진다. 1,000,007 KRW 세 줄을 환율 0.0007로 환산하면 줄 단위로는 2,100.00, 합산 뒤 환산으로는 2,100.01이다. 정답은 2,100.00이다.
+
+`float`와 `double`은 금액, 수량, 환율 어디에도 쓰지 않는다. PostgreSQL의 `round(numeric, int)`와 Java의 `HALF_UP`은 음수에서도 같은 결과를 낸다(−2.625 → −2.63).
+
+## 2. 기준정보 (`masterdata`)
+
+| 엔터티 | 식별 | 주요 속성 | 규칙 |
+| --- | --- | --- | --- |
+| `Vessel` | IMO 번호(숫자 7자리) | 선명, `capacityCeu`, `ownership`(`OWNED`, `CHARTERED`), `active` | `capacityCeu > 0` |
+| `Trade` | 코드(`^[A-Z0-9-]{2,20}$`) | 이름, 출발·도착 권역, `roundVoyageDays`, `active` | `roundVoyageDays`는 배선 계산에 필요. 없으면 그 항로는 배선 대상에서 제외 |
+| `Port` | UN/LOCODE(5자) | 이름 | |
+| `Account` | 코드 | 유형, 단위, 비용 분류, 정렬 순서 | 아래 10개가 고정. API로 바꾸지 않음 |
+| `FxRateSet` | 코드 | 설명, `locked`, 월별·통화별 `rateToUsd` | **INV-M1** `locked`인 환율표는 바꿀 수 없다 |
+| `FuelPrice` | (월, 연료 등급) | `priceUsdPerTon` | 등급은 `HFO`, `VLSFO`, `MGO`, `LNG` |
+
+### 계정
+
+| 코드 | 유형 | 단위 | 비용 분류 | 뜻 |
+| --- | --- | --- | --- | --- |
+| `VOL_CEU` | `VOLUME` | `CEU` | | 선적 물동량 |
+| `CAP_CEU` | `CAPACITY` | `CEU` | | 공급 선복 |
+| `DAYS_VOYAGE` | `DAYS` | `DAY` | | 항차 일수 |
+| `REV_FREIGHT` | `REVENUE` | `MONEY` | | 운임 수입 |
+| `REV_OTHER` | `REVENUE` | `MONEY` | | 기타 수입 |
+| `COST_BUNKER` | `COST` | `MONEY` | `VOYAGE` | 연료비 |
+| `COST_PORT` | `COST` | `MONEY` | `VOYAGE` | 항비 |
+| `COST_CANAL` | `COST` | `MONEY` | `VOYAGE` | 운하 통과료 |
+| `COST_CARGO` | `COST` | `MONEY` | `VOYAGE` | 하역비 |
+| `COST_CHARTER` | `COST` | `MONEY` | `VESSEL` | 용선료 |
+
+## 3. 계획 (`planning`)
+
+### 계획 버전
+
+| 속성 | 설명 |
+| --- | --- |
+| `code` | 유일. `^[A-Z0-9-]{3,40}$`. 예: `FY2027-BUDGET-V1` |
+| `type` | `BUDGET` 또는 `FORECAST` |
+| `fiscalYear` | 회계연도. 역년과 같다 |
+| `status` | `DRAFT` 또는 `CONFIRMED` |
+| `baseVersionId` | 복사해서 만든 경우 원본 |
+| `fxRateSetId` | 이 버전에 고정된 환율표 |
+| `createdBy`, `createdAt`, `confirmedBy`, `confirmedAt` | 감사 정보 |
+
+```mermaid
+stateDiagram-v2
+    [*] --> DRAFT: 생성 또는 복사
+    DRAFT --> DRAFT: 수치 입력
+    DRAFT --> CONFIRMED: 확정
+    DRAFT --> [*]: 삭제
+    note right of CONFIRMED
+        종착 상태. 수정과 삭제 불가.
+        고치려면 복사해서 새 버전을 만든다.
+    end note
+```
+
+### 계획 수치
+
+한 줄은 (버전, 월, 항로, 계정)에 값 하나다.
+
+### 규칙
+
+- **INV-P1** `CONFIRMED` 버전과 그 수치는 수정하거나 삭제할 수 없다. 애플리케이션이 먼저 막고(`409 plan-version-not-draft`), DB 트리거가 한 번 더 막는다.
+- **INV-P2** 수치의 월은 버전의 회계연도 안에 있어야 한다.
+- **INV-P3** (버전, 월, 항로, 계정)은 유일하다.
+- **INV-P4** 계정 단위가 `MONEY`면 통화가 필수이고, 아니면 통화가 없어야 한다.
+- **INV-P5** 계획 값은 0 이상이다.
+- **INV-P6** 확정 조건. 하나라도 어기면 `422 plan-version-not-confirmable`이고 `errors`에 어긴 조건을 모두 담는다.
+    1. 수치가 한 줄 이상 있다.
+    2. USD가 아닌 모든 수치에 대해 환율표에 그 월과 통화의 환율이 있다.
+    3. `VOL_CEU`가 있는 (월, 항로)에는 `CAP_CEU`도 있다.
+- **INV-P7** 확정하면 그 버전의 환율표를 `locked`로 바꾼다. 확정과 같은 트랜잭션이다.
+- **INV-P8** 복사는 원본의 상태와 무관하게 가능하다. 새 버전은 `DRAFT`이고 원본의 모든 수치와 배선 계획을 가진다. 환율표는 요청에서 지정하지 않으면 원본과 같다.
+
+### 수치 일괄 입력
+
+`PUT /plan-versions/{id}/lines`는 요청에 담긴 줄만 덮어쓴다(upsert). `value`가 `null`인 줄은 삭제한다. 한 줄이라도 규칙을 어기면 아무것도 저장하지 않고 `400 validation-failed`로 줄별 사유를 돌려준다. 한 번에 최대 `bpp.plan.max-lines-per-request`줄이다.
+
+## 4. 실적 (`performance`)
+
+실적 한 줄은 (월, 항로, 계정)에 값 하나이고, 선택적으로 항차에 연결된다. 원천의 식별자 (`sourceSystem`, `sourceKey`)로 유일하다. 같은 (월, 항로, 계정)에 여러 줄이 있을 수 있으며 조회할 때 합산한다.
+
+- **INV-A1** 적재는 멱등이다. (`sourceSystem`, `sourceKey`)가 같은 줄이 이미 있으면 `sourceUpdatedAt`이 더 최신일 때만 덮어쓴다. 같거나 오래된 것은 건너뛴다(`SKIPPED`). 기준 SQL은 `docs/sql/actual-upsert.sql`.
+- **INV-A2** 마감 중이거나 마감된 월의 실적은 받지 않는다(`REJECTED`, 사유 `PERIOD_CLOSED`).
+- **INV-A3** 모르는 항로, 계정, 항차를 가리키면 받지 않는다(`REJECTED`, 사유 `UNKNOWN_REFERENCE`).
+- **INV-A4** 통화 규칙은 INV-P4와 같다(`REJECTED`, 사유 `INVALID_CURRENCY`).
+- **INV-A5** 실적 값은 음수일 수 있다(정정, 환입).
+- **INV-A6** 원천이 삭제를 알리면(`deleted: true`) 그 줄을 지운다. INV-A1과 INV-A2가 똑같이 적용된다.
+
+적재 결과는 닫힌 타입으로 표현한다. 항차와 환율 적재도 같은 타입을 쓰므로 `shared` 모듈에 둔다.
+
+```java
+public sealed interface IngestOutcome permits Applied, Skipped, Rejected {}
+public record Applied(boolean inserted) implements IngestOutcome {}
+public record Skipped() implements IngestOutcome {}
+public record Rejected(RejectReason reason, String detail) implements IngestOutcome {}
+
+public enum RejectReason { PERIOD_CLOSED, UNKNOWN_REFERENCE, INVALID_CURRENCY, INVALID_PAYLOAD }
+```
+
+## 5. 차이와 지표 (`performance`)
+
+### 차이
+
+기준 SQL은 `docs/sql/variance.sql`이다. 결과의 한 줄은 (월, 항로, 계정)의 계획 값, 실적 값, 차이, 차이율이다.
+
+- `MONEY` 계정은 USD로 환산한 값이다. 환율표는 비교 대상 계획 버전에 고정된 것을 계획과 실적 양쪽에 똑같이 쓴다.
+- 한쪽에만 있는 줄은 없는 쪽을 0으로 본다.
+- 환율이 없는 줄이 하나라도 있으면 수치를 돌려주지 않고 `422 fx-rate-missing`으로 응답한다.
+
+### 지표
+
+지표는 계정별 합계에서 계산한다. 비율의 평균을 내지 않는다. 계획과 실적에 같은 함수(`KpiCalculator`)를 쓴다.
+
+| 코드 | 정의 | 자리수 |
+| --- | --- | --- |
+| `UTILIZATION` | `VOL_CEU ÷ CAP_CEU` | 4 |
+| `NET_FREIGHT_PER_CEU` | `REV_FREIGHT ÷ VOL_CEU` | 2 |
+| `OPERATING_RESULT` | 수입 계정 합 − 비용 계정 합 | 2 |
+| `RESULT_PER_DAY` | `OPERATING_RESULT ÷ DAYS_VOYAGE` | 2 |
+| `TCE_PER_DAY` | (수입 계정 합 − 비용 분류가 `VOYAGE`인 계정 합) ÷ `DAYS_VOYAGE` | 2 |
+| `BUNKER_COST_PER_CEU` | `COST_BUNKER ÷ VOL_CEU` | 2 |
+
+- **INV-K1** 분모가 0이거나 없으면 지표 값은 `null`이다. 예외를 던지지 않는다.
+- **INV-K2** 범위(항로 하나 또는 전체)의 지표는 그 범위의 계정 합계로 계산한다.
+
+검증된 예시 값은 `docs/06-testing.md`의 골든 데이터에 있다.
+
+## 6. 항차와 채산 (`voyage`, `performance`)
+
+`voyage` 모듈이 항차와 예상 채산을, `performance` 모듈이 실적 채산과 결과 비교를 맡는다.
+
+| 속성 | 설명 |
+| --- | --- |
+| `voyageNo` | 유일 |
+| `vessel`, `trade` | 필수 |
+| `departureDate`, `arrivalDate` | `arrivalDate >= departureDate` |
+| `status` | `PLANNED`, `SAILING`, `COMPLETED`, `CANCELLED` |
+| `sourceSystem`, `sourceKey`, `sourceUpdatedAt` | 원천 식별. 실적과 같은 멱등 규칙 |
+
+### 예상 채산 입력
+
+계정별 값을 받는다. 연료비는 금액 또는 소모량으로 받을 수 있다.
+
+```java
+public sealed interface BunkerInput permits BunkerAmount, BunkerConsumption {}
+public record BunkerAmount(Money amount) implements BunkerInput {}
+public record BunkerConsumption(BigDecimal tons, FuelGrade grade) implements BunkerInput {}
+```
+
+- **INV-V1** `BunkerConsumption`은 `tons × 출항 월의 연료 단가`로 `COST_BUNKER`(USD)를 계산해 저장한다. 그 월과 등급의 단가가 없으면 `400 validation-failed`.
+- **INV-V2** `CANCELLED` 항차에는 예상 채산을 입력할 수 없다.
+
+### 채산 결과
+
+| 항목 | 정의 |
+| --- | --- |
+| `revenue` | 수입 계정 합(USD) |
+| `voyageCost` | 비용 분류 `VOYAGE` 합(USD) |
+| `vesselCost` | 비용 분류 `VESSEL` 합(USD) |
+| `result` | `revenue − voyageCost − vesselCost` |
+| `days` | `DAYS_VOYAGE` 줄이 있으면 그 값, 없으면 `arrivalDate − departureDate`(일) |
+| `resultPerDay` | `result ÷ days` |
+| `tcePerDay` | `(revenue − voyageCost) ÷ days` |
+| `utilization` | `VOL_CEU ÷ vessel.capacityCeu` |
+
+- 예상(`ESTIMATE`)은 `voyage_estimate_line`에서, 실적(`ACTUAL`)은 그 항차에 연결된 `actual_line`에서 계산한다.
+- 환산은 요청의 계획 버전에 고정된 환율표와 출항 월의 환율을 쓴다.
+- 0으로 나누는 항목은 `null`이다(INV-K1).
+
+검증된 예시: 수입 3,000,000, 연료 900톤 × 600 = 540,000, 항비 80,000, 운하 250,000, 용선료 1,200,000, 30일이면 `result` 930,000, `resultPerDay` 31,000.00, `tcePerDay` 71,000.00이다.
+
+## 7. 배선 (`deployment`)
+
+배선 계획의 한 줄은 (버전, 월, 선박, 항로)에 항차 수(`voyages`, 소수 2자리)와 공급 선복(`capacityCeu = voyages × vessel.capacityCeu`)이다.
+
+- **INV-D1** 한 선박의 한 달 사용 일수 `Σ voyages × trade.roundVoyageDays`는 그 달의 일수를 넘지 못한다.
+- **INV-D2** `DRAFT` 버전의 배선 계획만 바꿀 수 있다.
+- **INV-D3** 배선 계획을 저장하면 영향받은 (월, 항로)의 `CAP_CEU` 계획 수치를 `Σ capacityCeu`로 다시 쓴다. `planning`의 공개 API를 호출하며 같은 트랜잭션이다.
+
+### 최적화 포트
+
+```java
+public interface DeploymentOptimizer {
+    DeploymentSolution optimize(DeploymentProblem problem);
+}
+```
+
+| 문제 입력 | 출처 |
+| --- | --- |
+| 월 목록 | 요청 |
+| 선박: 식별자, `capacityCeu`, 월별 가용 일수(그 달의 일수) | `masterdata` |
+| 항로: 식별자, `roundVoyageDays` | `masterdata` |
+| 수요(월, 항로) | 계획 수치 `VOL_CEU` |
+| CEU당 공헌이익(월, 항로) | `(REV_FREIGHT − 비용 분류 VOYAGE 합) ÷ VOL_CEU`, USD. 수요가 0이면 0 |
+
+- 결정 변수는 (월, 선박, 항로)별 항차 수다. 목적은 `Σ 공헌이익 × min(수요, 공급 선복)`의 최대화이고, 제약은 INV-D1이다.
+- 구현은 두 개다. `GreedyDeploymentOptimizer`(`deployment` 모듈, 기본값)와 `HttpDeploymentOptimizer`(`integration` 모듈, 외부 최적화 서비스 호출).
+
+### 기준 휴리스틱 (`GreedyDeploymentOptimizer`)
+
+최적해를 보장하지 않는 결정적 기준선이다. 외부 솔버가 없을 때의 기본 동작이자 테스트 기준이다.
+
+1. 월마다 따로 계산한다.
+2. 항로를 CEU당 공헌이익이 큰 순으로 정렬한다. 같으면 항로 코드 오름차순.
+3. 각 항로에 대해 선박을 `capacityCeu`가 큰 순으로 훑는다. 같으면 IMO 번호 오름차순.
+4. 그 선박의 항차 수는 `min(남은 일수 ÷ roundVoyageDays, 남은 수요 ÷ capacityCeu)`를 소수 2자리로 **내림**한 값이다. 0이면 건너뛴다.
+5. 선박의 남은 일수와 항로의 남은 수요를 줄인다. 수요가 0이 되면 다음 항로로 간다.
+
+검증된 예시는 `docs/06-testing.md`에 있다.
+
+## 8. 월 마감 (`performance`)
+
+한 달의 실적을 확정하고 계획 대비 결과를 고정한다. 절차는 `docs/05-integration-batch.md`에 있다.
+
+- **INV-C1** 마감된 월은 다시 마감할 수 없다(`409 period-closed`). 재오픈은 범위 밖이다.
+- **INV-C2** 마감의 비교 대상은 `CONFIRMED` 버전이며 회계연도가 마감 월의 연도와 같아야 한다.
+- **INV-C3** 직전 월이 마감되어 있어야 한다. 마감 이력이 하나도 없으면 어느 월이든 첫 마감이 될 수 있다.
+- **INV-C4** 진행 중(`RECEIVING`, `STAGED`)인 적재 배치가 없어야 한다. 대사에 실패한 뒤 같은 원천과 피드로 성공한 적재가 없는 배치(`RECON_FAILED`)도 없어야 한다.
+- **INV-C5** 차이 조회에 환율 누락이 없어야 한다.
+- **INV-C6** 마감이 시작되면(`CLOSING`) 그 월의 실적 적재를 막는다(INV-A2). 마감이 실패하면 `period_close` 줄을 지워 월을 다시 연다.
+- **INV-C7** 마감 뒤 `close_variance`와 `close_kpi`는 바뀌지 않는다. 마감된 월의 차이와 지표 조회는 스냅샷에서 읽는다.
+
+INV-C2부터 INV-C5까지를 어기면 `422 close-preconditions-failed`이고 `errors`에 어긴 조건을 모두 담는다.

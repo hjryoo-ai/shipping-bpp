@@ -1,0 +1,146 @@
+# 04. API
+
+요청과 응답의 모양은 `docs/openapi.yaml`이 기준이다. 이 문서는 그 계약을 구현할 때의 규칙과 예시를 담는다. 계약을 바꾸려면 yaml을 먼저 고친다.
+
+## 1. 규칙
+
+- 기준 경로는 `/api/v1`. JSON 필드는 camelCase.
+- 소수(금액, 수량, 환율, 지표)는 JSON 문자열이다. `BigDecimal.toPlainString()`으로 쓰고, 지수 표기는 쓰지 않는다.
+- 출력 자리수: 금액 2, 수량 2, 비율 지표 4, 차이율 2, 환율 8.
+- 월은 `yyyy-MM`, 날짜는 `yyyy-MM-dd`, 시각은 ISO-8601 UTC(`2027-02-02T00:00:00Z`).
+- 본문에서 다른 자원을 가리킬 때는 자연 키를 쓴다: `tradeCode`, `accountCode`, `vesselImoNumber`. 경로 변수는 숫자 식별자다.
+- 생성은 `201`과 본문, 본문 없는 변경은 `204`, 비동기 작업은 `202`와 `Location: /api/v1/jobs/{jobId}` 헤더, 그리고 작업 본문.
+- 목록은 계약에 `page`와 `size`가 있는 것만 페이지로 나눈다.
+- 오류는 `application/problem+json`. 코드 목록은 `docs/01-architecture.md`의 오류 응답 표.
+- 응답에 엔터티를 그대로 내보내지 않는다. `internal/web`의 응답 `record`로 변환한다.
+
+## 2. 구현 규칙
+
+- 컨트롤러는 입력 검증, 서비스 호출, 응답 변환만 한다. 업무 규칙을 넣지 않는다.
+- 요청 `record`에 Bean Validation 애너테이션을 붙이고 컨트롤러 파라미터에 `@Valid`를 붙인다. 형식 검증(패턴, 길이, 필수)은 여기서, 업무 규칙(INV-…)은 서비스에서 한다.
+- 권한은 메서드에 `@PreAuthorize("hasAuthority('SCOPE_bpp.plan.write')")`처럼 적는다. 계약의 `security`와 같아야 한다.
+- 컨트롤러 메서드 이름은 계약의 `operationId`와 같게 한다.
+- Spring Boot 4는 Jackson 3을 쓴다. 패키지가 `tools.jackson`으로 바뀌었으므로 Jackson 2 예제(`com.fasterxml.jackson.databind`)를 그대로 옮기지 않는다. 소수의 문자열 직렬화는 `platform` 모듈의 전역 설정 한 곳에서 한다.
+- 계약 일치 테스트: 각 엔드포인트의 통합 테스트는 응답 본문의 필드 이름과 타입을 계약과 비교한다. 방법은 `docs/06-testing.md`.
+
+## 3. 엔드포인트
+
+| 메서드와 경로 | 필요한 scope | 모듈 | 마일스톤 |
+| --- | --- | --- | --- |
+| `GET /vessels`, `GET /trades`, `GET /accounts`, `GET /fx-rate-sets`, `GET /fx-rate-sets/{id}/rates`, `GET /fuel-prices` | `bpp.read` | masterdata | M1 |
+| `POST /vessels`, `POST /trades`, `POST /fx-rate-sets`, `PUT /fx-rate-sets/{id}/rates`, `PUT /fuel-prices` | `bpp.masterdata.write` | masterdata | M1 |
+| `GET /jobs/{jobId}` | `bpp.read` | platform | M1 |
+| `GET /plan-versions`, `GET /plan-versions/{id}`, `GET /plan-versions/{id}/lines` | `bpp.read` | planning | M2 |
+| `POST /plan-versions`, `DELETE /plan-versions/{id}`, `PUT /plan-versions/{id}/lines` | `bpp.plan.write` | planning | M2 |
+| `POST /plan-versions/{id}/confirm` | `bpp.plan.confirm` | planning | M2 |
+| `GET /integration/loads`, `GET /integration/loads/{id}` | `bpp.read` | integration | M3 |
+| `POST /integration/loads` | `bpp.integration` | integration | M3 |
+| `GET /voyages`, `GET /voyages/{id}` | `bpp.read` | voyage | M3 |
+| `GET /performance/variance`, `GET /performance/kpis` | `bpp.read` | performance | M4 |
+| `PUT /voyages/{id}/estimate` | `bpp.plan.write` | voyage | M4 |
+| `GET /voyages/{id}/result` | `bpp.read` | performance | M4 |
+| `GET /closings/{period}` | `bpp.read` | performance | M5 |
+| `POST /closings/{period}` | `bpp.close` | performance | M5 |
+| `GET /plan-versions/{id}/deployment` | `bpp.read` | deployment | M6 |
+| `PUT /plan-versions/{id}/deployment`, `POST /plan-versions/{id}/deployment/optimize` | `bpp.plan.write` | deployment | M6 |
+
+## 4. 예시
+
+### 버전을 만들고 수치를 넣고 확정한다
+
+```http
+POST /api/v1/plan-versions
+Content-Type: application/json
+
+{ "code": "FY2027-BUDGET-V1", "type": "BUDGET", "fiscalYear": 2027, "fxRateSetId": 1 }
+```
+
+```http
+PUT /api/v1/plan-versions/1/lines
+Content-Type: application/json
+
+{
+  "lines": [
+    { "period": "2027-01", "tradeCode": "KR-EU", "accountCode": "VOL_CEU", "value": "12000" },
+    { "period": "2027-01", "tradeCode": "KR-EU", "accountCode": "CAP_CEU", "value": "15000" },
+    { "period": "2027-01", "tradeCode": "KR-EU", "accountCode": "REV_FREIGHT", "value": "9600000", "currency": "USD" },
+    { "period": "2027-01", "tradeCode": "KR-EU", "accountCode": "COST_PORT", "value": "400000", "currency": "EUR" }
+  ]
+}
+```
+
+```http
+POST /api/v1/plan-versions/1/confirm
+```
+
+확정 조건을 어긴 경우의 응답:
+
+```json
+{
+  "type": "urn:bpp:problem:plan-version-not-confirmable",
+  "title": "Plan version cannot be confirmed",
+  "status": 422,
+  "code": "plan-version-not-confirmable",
+  "errors": [
+    { "pointer": "lines[2027-01/KR-EU/COST_PORT]", "message": "No FX rate for EUR in 2027-01" }
+  ]
+}
+```
+
+### 확정된 버전을 바꾸려 한다
+
+```json
+{
+  "type": "urn:bpp:problem:plan-version-not-draft",
+  "title": "Plan version is not a draft",
+  "status": 409,
+  "code": "plan-version-not-draft",
+  "detail": "Plan version FY2027-BUDGET-V1 is CONFIRMED. Copy it to a new version to make changes."
+}
+```
+
+### 차이 조회
+
+골든 데이터의 값이다.
+
+```http
+GET /api/v1/performance/variance?planVersionId=1&from=2027-01&to=2027-01&tradeCode=KR-EU
+```
+
+```json
+[
+  { "period": "2027-01", "tradeCode": "KR-EU", "accountCode": "VOL_CEU",
+    "planValue": "12000.00", "actualValue": "11400.00", "variance": "-600.00", "variancePct": "-5.00" },
+  { "period": "2027-01", "tradeCode": "KR-EU", "accountCode": "COST_PORT",
+    "planValue": "440000.00", "actualValue": "451000.00", "variance": "11000.00", "variancePct": "2.50" }
+]
+```
+
+### 지표 조회
+
+```http
+GET /api/v1/performance/kpis?planVersionId=1&from=2027-01&to=2027-01
+```
+
+```json
+[
+  { "period": "2027-01", "tradeCode": null, "kpiCode": "UTILIZATION", "planValue": "0.8000", "actualValue": "0.7920" },
+  { "period": "2027-01", "tradeCode": null, "kpiCode": "TCE_PER_DAY", "planValue": "54619.05", "actualValue": "52627.36" }
+]
+```
+
+### 월 마감
+
+```http
+POST /api/v1/closings/2027-01
+Content-Type: application/json
+
+{ "planVersionId": 1 }
+```
+
+```http
+HTTP/1.1 202 Accepted
+Location: /api/v1/jobs/5b0c1c1e-8a3e-4c57-9d53-2f1f7a6f0b11
+
+{ "id": "5b0c1c1e-8a3e-4c57-9d53-2f1f7a6f0b11", "type": "MONTH_END_CLOSE", "status": "QUEUED", "createdAt": "2027-02-03T01:00:00Z" }
+```

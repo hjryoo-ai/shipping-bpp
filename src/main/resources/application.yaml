@@ -1,0 +1,25 @@
+# Draft. Milestone M0 confirms each Spring property name against the Spring Boot 4.2 reference
+# and proves the behaviour with a test (virtual threads, schema validation).
+#
+# Database connection in production comes from the standard environment variables
+# SPRING_DATASOURCE_URL, SPRING_DATASOURCE_USERNAME and SPRING_DATASOURCE_PASSWORD.
+# Nothing is hard-coded here. The local profile and the tests supply their own.
+spring:
+  application:
+    name: shipping-bpp
+  threads:
+    virtual:
+      enabled: true
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: validate
+
+bpp:
+  plan:
+    max-lines-per-request: 5000
+  integration:
+    chunk-size: 500
+  deployment:
+    optimizer:
+      mode: greedy

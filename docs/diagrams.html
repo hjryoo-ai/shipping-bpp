@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>shipping-bpp 설계도</title>
+<style>
+  :root { color-scheme: light; }
+  body { margin: 0; padding: 20px 16px 48px; background: #f6f7f9; color: #1c2430;
+         font-family: system-ui, -apple-system, "Segoe UI", "Apple SD Gothic Neo", "Noto Sans KR", "Malgun Gothic", sans-serif; line-height: 1.5; }
+  header { max-width: 1100px; margin: 0 auto 20px; }
+  h1 { font-size: 22px; margin: 0 0 6px; }
+  header p { margin: 0; color: #56606e; font-size: 14px; }
+  section { max-width: 1100px; margin: 0 auto 20px; background: #fff; border: 1px solid #dfe3e8; border-radius: 10px; padding: 16px; }
+  h2 { font-size: 17px; margin: 0 0 2px; }
+  .src { font-size: 12.5px; color: #6b7480; margin: 0 0 12px; }
+  .diagram { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+  .diagram svg { display: block; margin: 0 auto; max-width: 100%; height: auto; cursor: zoom-in; }
+  .diagram.zoom svg { max-width: none; margin: 0; cursor: zoom-out; }
+  .error { color: #b3261e; font-size: 13px; white-space: pre-wrap; }
+</style>
+</head>
+<body>
+<header>
+  <h1>shipping-bpp 설계도</h1>
+  <p>설계 문서의 그림 6개를 모은 사람용 미리보기다. 기준은 각 문서의 Mermaid 블록이며, 이 파일은 그 사본이다. 그림을 누르면 원래 크기로 커지고, 다시 누르면 화면 너비에 맞춰진다.</p>
+</header>
+<main id="main"></main>
+<script id="diagrams" type="application/json">[{"file": "docs/01-architecture.md", "doc": "01. 아키텍처", "section": "1. 전체 구성", "source": "flowchart TB\n    subgraph clients[\"소비자 (추정)\"]\n        ui[\"담당자용 웹 화면\"]\n        bi[\"BI·리포트 도구\"]\n    end\n    subgraph bpp[\"shipping-bpp · Java 27, Spring Boot 4.2\"]\n        api[\"REST API · 인증과 권한\"]\n        planning[\"planning<br/>계획 버전과 수치\"]\n        deployment[\"deployment<br/>배선·선복 계획\"]\n        voyage[\"voyage<br/>항차와 예상 채산\"]\n        performance[\"performance<br/>실적, 차이, 지표, 월 마감\"]\n        masterdata[\"masterdata<br/>기준정보\"]\n        integration[\"integration<br/>어댑터, 스테이징, 대사\"]\n    end\n    db[(\"PostgreSQL\")]\n    subgraph sources[\"연계 대상 (추정)\"]\n        ops[\"운항\"]\n        cargo[\"예약·화물\"]\n        fin[\"재무 AR·AP\"]\n        crm[\"CRM\"]\n        mkt[\"환율·연료가\"]\n        opt[\"최적화 엔진\"]\n    end\n    ui --> api\n    bi --> api\n    api --> planning\n    api --> deployment\n    api --> voyage\n    api --> performance\n    api --> masterdata\n    integration --> ops\n    integration --> cargo\n    integration --> fin\n    integration --> crm\n    integration --> mkt\n    integration --> opt\n    bpp --> db\n"}, {"file": "docs/01-architecture.md", "doc": "01. 아키텍처", "section": "3. 허용 의존", "source": "flowchart BT\n    platform --> shared\n    masterdata --> platform\n    planning --> masterdata\n    voyage --> masterdata\n    deployment --> planning\n    performance --> planning\n    performance --> voyage\n    integration --> performance\n    integration --> voyage\n    integration --> deployment\n    integration --> masterdata\n"}, {"file": "docs/02-domain-model.md", "doc": "02. 도메인 모델", "section": "계획 버전", "source": "stateDiagram-v2\n    [*] --> DRAFT: 생성 또는 복사\n    DRAFT --> DRAFT: 수치 입력\n    DRAFT --> CONFIRMED: 확정\n    DRAFT --> [*]: 삭제\n    note right of CONFIRMED\n        종착 상태. 수정과 삭제 불가.\n        고치려면 복사해서 새 버전을 만든다.\n    end note\n"}, {"file": "docs/03-database.md", "doc": "03. 데이터베이스", "section": "2. 테이블", "source": "erDiagram\n    FX_RATE_SET ||--o{ FX_RATE : has\n    FX_RATE_SET ||--o{ PLAN_VERSION : pins\n    PLAN_VERSION ||--o{ PLAN_LINE : contains\n    PLAN_VERSION ||--o{ DEPLOYMENT_ASSIGNMENT : contains\n    PLAN_VERSION ||--o{ PERIOD_CLOSE : baselines\n    TRADE ||--o{ PLAN_LINE : scopes\n    ACCOUNT ||--o{ PLAN_LINE : measures\n    TRADE ||--o{ ACTUAL_LINE : scopes\n    ACCOUNT ||--o{ ACTUAL_LINE : measures\n    VOYAGE |o--o{ ACTUAL_LINE : details\n    VESSEL ||--o{ VOYAGE : sails\n    TRADE ||--o{ VOYAGE : routes\n    VOYAGE ||--o{ VOYAGE_ESTIMATE_LINE : estimates\n    ACCOUNT ||--o{ VOYAGE_ESTIMATE_LINE : measures\n    VESSEL ||--o{ DEPLOYMENT_ASSIGNMENT : assigned\n    TRADE ||--o{ DEPLOYMENT_ASSIGNMENT : served\n    PERIOD_CLOSE ||--o{ CLOSE_VARIANCE : freezes\n    PERIOD_CLOSE ||--o{ CLOSE_KPI : freezes\n    LOAD_BATCH ||--o{ STG_RECORD : stages\n"}, {"file": "docs/05-integration-batch.md", "doc": "05. 연계, 적재, 월 마감", "section": "4. 적재 절차", "source": "sequenceDiagram\n    autonumber\n    participant T as 트리거\n    participant J as JobService\n    participant L as 적재 작업\n    participant C as SourceFeedClient\n    participant S as 스테이징\n    participant B as 업무 모듈 API\n    T->>J: 적재 제출 (원천, 피드)\n    J->>L: 실행\n    L->>C: fetch(피드, 커서)\n    C-->>L: 레코드, 대조값, 다음 커서\n    L->>S: 원본 저장 (RECEIVED), 배치 STAGED\n    L->>L: 대사 (건수와 합계)\n    alt 대사 실패\n        L->>S: 배치 RECON_FAILED\n    else 대사 성공\n        loop 500건 청크\n            L->>B: ingest(레코드)\n            B-->>L: Applied, Skipped 또는 Rejected\n            L->>S: 건별 결과 기록\n        end\n        L->>S: 배치 APPLIED, 커서 저장\n    end\n"}, {"file": "docs/05-integration-batch.md", "doc": "05. 연계, 적재, 월 마감", "section": "5. 월 마감", "source": "flowchart TD\n    start([\"POST /closings/yyyy-MM\"]) --> pre{\"선행 조건<br/>INV-C1 ~ INV-C5\"}\n    pre -- 위반 --> err[\"409 또는 422 응답\"]\n    pre -- 통과 --> closing[\"period_close = CLOSING<br/>작업 제출, 202 응답\"]\n    closing --> tx[\"한 트랜잭션<br/>1. close_variance 저장<br/>2. close_kpi 저장 (항로별, 전체)<br/>3. period_close = CLOSED<br/>4. 감사 로그\"]\n    tx -- 성공 --> done([\"작업 SUCCEEDED\"])\n    tx -- 실패 --> undo[\"period_close 줄 삭제<br/>월을 다시 연다\"]\n    undo --> failed([\"작업 FAILED\"])\n"}]</script>
+<script src="https://cdn.jsdelivr.net/npm/mermaid@12.4.1/dist/mermaid.min.js"></script>
+<script>
+  const items = JSON.parse(document.getElementById('diagrams').textContent);
+  const main = document.getElementById('main');
+  mermaid.initialize({ startOnLoad: false, theme: 'neutral', securityLevel: 'strict',
+    flowchart: { useMaxWidth: false, htmlLabels: true, wrappingWidth: 300 }, sequence: { useMaxWidth: false },
+    er: { useMaxWidth: false }, state: { useMaxWidth: false } });
+  (async () => {
+    for (let i = 0; i < items.length; i++) {
+      const it = items[i];
+      const section = document.createElement('section');
+      const h2 = document.createElement('h2'); h2.textContent = (i + 1) + '. ' + it.section.replace(/^\d+\.\s*/, '');
+      const src = document.createElement('p'); src.className = 'src'; src.textContent = it.file + ' · ' + it.doc;
+      const box = document.createElement('div'); box.className = 'diagram';
+      section.append(h2, src, box); main.append(section);
+      try {
+        const { svg } = await mermaid.render('diagram-' + i, it.source);
+        box.innerHTML = svg;
+        box.addEventListener('click', () => box.classList.toggle('zoom'));
+      } catch (e) {
+        box.className = 'error'; box.textContent = '그림을 그리지 못했다: ' + e.message;
+      }
+    }
+    document.body.setAttribute('data-rendered', String(document.querySelectorAll('.diagram svg').length));
+  })();
+</script>
+</body>
+</html>

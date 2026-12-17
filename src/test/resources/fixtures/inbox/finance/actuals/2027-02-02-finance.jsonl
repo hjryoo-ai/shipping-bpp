@@ -1,0 +1,11 @@
+{"sourceKey":"f-eu-bunker-1","updatedAt":"2027-02-02T00:00:00Z","deleted":false,"period":"2027-01","tradeCode":"KR-EU","voyageNo":null,"accountCode":"COST_BUNKER","value":"2250000","currency":"USD"}
+{"sourceKey":"f-eu-port-1","updatedAt":"2027-02-02T00:00:00Z","deleted":false,"period":"2027-01","tradeCode":"KR-EU","voyageNo":null,"accountCode":"COST_PORT","value":"200000","currency":"EUR"}
+{"sourceKey":"f-eu-port-2","updatedAt":"2027-02-02T00:00:00Z","deleted":false,"period":"2027-01","tradeCode":"KR-EU","voyageNo":null,"accountCode":"COST_PORT","value":"210000","currency":"EUR"}
+{"sourceKey":"f-eu-canal-1","updatedAt":"2027-02-02T00:00:00Z","deleted":false,"period":"2027-01","tradeCode":"KR-EU","voyageNo":null,"accountCode":"COST_CANAL","value":"500000","currency":"USD"}
+{"sourceKey":"f-eu-cargo-1","updatedAt":"2027-02-02T00:00:00Z","deleted":false,"period":"2027-01","tradeCode":"KR-EU","voyageNo":null,"accountCode":"COST_CARGO","value":"340000123","currency":"KRW"}
+{"sourceKey":"f-eu-cargo-2","updatedAt":"2027-02-02T00:00:00Z","deleted":false,"period":"2027-01","tradeCode":"KR-EU","voyageNo":null,"accountCode":"COST_CARGO","value":"339999877","currency":"KRW"}
+{"sourceKey":"f-eu-charter-1","updatedAt":"2027-02-02T00:00:00Z","deleted":false,"period":"2027-01","tradeCode":"KR-EU","voyageNo":null,"accountCode":"COST_CHARTER","value":"2400000","currency":"USD"}
+{"sourceKey":"f-na-bunker-1","updatedAt":"2027-02-02T00:00:00Z","deleted":false,"period":"2027-01","tradeCode":"KR-NA","voyageNo":null,"accountCode":"COST_BUNKER","value":"1560000","currency":"USD"}
+{"sourceKey":"f-na-port-1","updatedAt":"2027-02-02T00:00:00Z","deleted":false,"period":"2027-01","tradeCode":"KR-NA","voyageNo":null,"accountCode":"COST_PORT","value":"310000","currency":"USD"}
+{"sourceKey":"f-na-canal-1","updatedAt":"2027-02-02T00:00:00Z","deleted":false,"period":"2027-01","tradeCode":"KR-NA","voyageNo":null,"accountCode":"COST_CANAL","value":"120000","currency":"USD"}
+{"sourceKey":"f-na-charter-1","updatedAt":"2027-02-02T00:00:00Z","deleted":false,"period":"2027-01","tradeCode":"KR-NA","voyageNo":null,"accountCode":"COST_CHARTER","value":"1800000","currency":"USD"}

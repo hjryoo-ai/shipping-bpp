@@ -1,0 +1,5 @@
+{"sourceKey":"c-eu-vol-1","updatedAt":"2027-02-02T00:00:00Z","deleted":false,"period":"2027-01","tradeCode":"KR-EU","voyageNo":null,"accountCode":"VOL_CEU","value":"5900","currency":null}
+{"sourceKey":"c-eu-vol-2","updatedAt":"2027-02-02T00:00:00Z","deleted":false,"period":"2027-01","tradeCode":"KR-EU","voyageNo":null,"accountCode":"VOL_CEU","value":"5500","currency":null}
+{"sourceKey":"c-eu-rev-1","updatedAt":"2027-02-02T00:00:00Z","deleted":false,"period":"2027-01","tradeCode":"KR-EU","voyageNo":null,"accountCode":"REV_FREIGHT","value":"9348000","currency":"USD"}
+{"sourceKey":"c-na-vol-1","updatedAt":"2027-02-02T00:00:00Z","deleted":false,"period":"2027-01","tradeCode":"KR-NA","voyageNo":null,"accountCode":"VOL_CEU","value":"8400","currency":null}
+{"sourceKey":"c-na-rev-1","updatedAt":"2027-02-02T00:00:00Z","deleted":false,"period":"2027-01","tradeCode":"KR-NA","voyageNo":null,"accountCode":"REV_FREIGHT","value":"7476000","currency":"USD"}

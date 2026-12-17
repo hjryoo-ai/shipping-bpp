@@ -1,0 +1,222 @@
+# 01. 아키텍처
+
+배포 단위가 하나인 모듈러 모놀리스다. 계산은 한 애플리케이션 안에 두고, 외부 시스템과의 접점은 `integration` 모듈 한 곳으로 모은다. 결정 배경은 `docs/adr/0001-modular-monolith.md`에 있다.
+
+## 1. 전체 구성
+
+```mermaid
+flowchart TB
+    subgraph clients["소비자 (추정)"]
+        ui["담당자용 웹 화면"]
+        bi["BI·리포트 도구"]
+    end
+    subgraph bpp["shipping-bpp · Java 27, Spring Boot 4.2"]
+        api["REST API · 인증과 권한"]
+        planning["planning<br/>계획 버전과 수치"]
+        deployment["deployment<br/>배선·선복 계획"]
+        voyage["voyage<br/>항차와 예상 채산"]
+        performance["performance<br/>실적, 차이, 지표, 월 마감"]
+        masterdata["masterdata<br/>기준정보"]
+        integration["integration<br/>어댑터, 스테이징, 대사"]
+    end
+    db[("PostgreSQL")]
+    subgraph sources["연계 대상 (추정)"]
+        ops["운항"]
+        cargo["예약·화물"]
+        fin["재무 AR·AP"]
+        crm["CRM"]
+        mkt["환율·연료가"]
+        opt["최적화 엔진"]
+    end
+    ui --> api
+    bi --> api
+    api --> planning
+    api --> deployment
+    api --> voyage
+    api --> performance
+    api --> masterdata
+    integration --> ops
+    integration --> cargo
+    integration --> fin
+    integration --> crm
+    integration --> mkt
+    integration --> opt
+    bpp --> db
+```
+
+## 2. 모듈
+
+기준 패키지는 `com.example.bpp`다. 그 바로 아래 패키지 하나가 Spring Modulith 모듈 하나다.
+
+| 모듈 | 책임 | 소유 테이블 |
+| --- | --- | --- |
+| `shared` | 값 타입(`Money`, 기간, 식별자), 공통 예외. Spring 의존 없음 | 없음 |
+| `platform` | 보안 설정, 오류 응답, 작업(job) 추적, 감사 로그, 시계 | `job`, `audit_log` |
+| `masterdata` | 선박, 항로, 항구, 계정, 환율표, 연료 단가 | `vessel`, `trade`, `port`, `account`, `fx_rate_set`, `fx_rate`, `fuel_price` |
+| `planning` | 계획 버전과 수치, 버전 복사와 확정 | `plan_version`, `plan_line` |
+| `voyage` | 항차, 항차 예상 채산 | `voyage`, `voyage_estimate_line` |
+| `deployment` | 배선 계획, 최적화 포트와 기준 휴리스틱 | `deployment_assignment` |
+| `performance` | 실적 수치, 계획 대비 차이, 지표, 항차 채산 결과, 월 마감 | `actual_line`, `period_close`, `close_variance`, `close_kpi` |
+| `integration` | 원천 시스템 어댑터, 스테이징, 대사, 적재 작업, 최적화 HTTP 어댑터 | `load_batch`, `stg_record`, `feed_cursor` |
+
+## 3. 허용 의존
+
+```mermaid
+flowchart BT
+    platform --> shared
+    masterdata --> platform
+    planning --> masterdata
+    voyage --> masterdata
+    deployment --> planning
+    performance --> planning
+    performance --> voyage
+    integration --> performance
+    integration --> voyage
+    integration --> deployment
+    integration --> masterdata
+```
+
+그림은 직접 의존만 보여 준다. 허용 목록 전체는 아래 표이며, 각 모듈의 `package-info.java`에 `@ApplicationModule(allowedDependencies = {...})`로 똑같이 적는다.
+
+| 모듈 | 의존할 수 있는 모듈 |
+| --- | --- |
+| `shared` | 없음 (`OPEN` 모듈) |
+| `platform` | `shared` |
+| `masterdata` | `shared`, `platform` |
+| `planning` | `shared`, `platform`, `masterdata` |
+| `voyage` | `shared`, `platform`, `masterdata` |
+| `deployment` | `shared`, `platform`, `masterdata`, `planning` |
+| `performance` | `shared`, `platform`, `masterdata`, `planning`, `voyage` |
+| `integration` | `shared`, `platform`, `masterdata`, `voyage`, `deployment`, `performance` |
+
+규칙:
+
+- 업무 모듈은 `integration`을 모른다. 외부 호출이 필요하면 업무 모듈이 포트 인터페이스를 공개하고 `integration`이 구현한다. 예: `deployment.DeploymentOptimizer`.
+- 순환 의존은 없다. `ModularityTests`가 `ApplicationModules.of(BppApplication.class).verify()`로 검증한다.
+- 모듈 간 통신은 공개 API의 직접 호출만 쓴다. 애플리케이션 이벤트는 쓰지 않는다. 필요해지면 ADR을 먼저 쓴다.
+
+## 4. 패키지 구조
+
+```text
+com.example.bpp
+├── BppApplication.java
+├── shared/                      값 타입만. 프레임워크 의존 없음
+│   ├── Money.java
+│   ├── Period.java              YearMonth 래퍼, DB에는 그 달 1일로 저장
+│   ├── IngestOutcome.java       적재 결과 sealed 계층 (Applied, Skipped, Rejected)
+│   └── DomainException.java     sealed 계층, 오류 코드 보유
+├── platform/
+│   ├── JobService.java          공개 API
+│   ├── AuditLog.java            공개 API
+│   └── internal/                보안 설정, ProblemDetail 변환, 작업 실행기
+├── planning/
+│   ├── package-info.java        allowedDependencies 선언
+│   ├── PlanVersions.java        공개 API (인터페이스)
+│   ├── PlanVersionView.java     공개 DTO (record)
+│   └── internal/
+│       ├── domain/              엔터티, 도메인 서비스
+│       ├── persistence/         리포지토리, SQL
+│       └── web/                 컨트롤러, 요청·응답 record
+└── (masterdata, voyage, deployment, performance, integration 도 같은 모양)
+```
+
+- 모듈 최상위 패키지의 타입만 다른 모듈에 공개된다. 공개 타입은 인터페이스와 `record`만 둔다. 엔터티는 공개하지 않는다.
+- `internal/web`은 `internal/domain`과 공개 API만 호출한다. 컨트롤러가 리포지토리를 직접 부르지 않는다.
+- 다른 모듈의 테이블을 직접 읽지 않는다. 예외는 `performance`의 읽기 모델뿐이며 범위는 `docs/03-database.md`에 적혀 있다.
+
+## 5. 요청 처리와 동시성
+
+- 웹 요청은 Spring MVC가 가상 스레드에서 처리한다(`spring.threads.virtual.enabled=true`).
+- 서로 독립인 외부 호출은 `Executors.newVirtualThreadPerTaskExecutor()`로 동시에 보낸다. `CompletableFuture`와 스레드 풀 튜닝은 쓰지 않는다.
+- 자체 컨텍스트 전달이 필요하면 `ThreadLocal` 대신 `ScopedValue`를 쓴다. Spring Security의 `SecurityContextHolder`는 그대로 쓴다.
+- 오래 걸리는 작업(적재, 최적화, 월 마감)은 `JobService`로 실행한다. API는 `202 Accepted`와 작업 ID를 바로 돌려주고, 상태는 `GET /jobs/{jobId}`로 조회한다.
+- 애플리케이션이 시작할 때 `RUNNING`으로 남아 있는 작업은 `FAILED`(사유 `interrupted by restart`)로 바꾼다.
+
+## 6. 트랜잭션
+
+- 유스케이스 하나가 트랜잭션 하나다. 경계는 `internal/domain`의 애플리케이션 서비스에 `@Transactional`로 둔다.
+- 조회 전용 서비스는 `@Transactional(readOnly = true)`.
+- 적재는 500건 단위 청크마다 커밋한다. 한 건의 실패가 청크 전체를 되돌리지 않도록 건별 결과를 `stg_record`에 남긴다.
+- 낙관적 잠금: `row_version` 컬럼이 있는 엔터티는 `@Version`을 쓴다. 충돌은 `409 optimistic-lock`으로 응답한다.
+
+## 7. 보안
+
+OAuth2 리소스 서버다. JWT의 `scope` 클레임으로 권한을 판단한다.
+
+| scope | 허용하는 동작 |
+| --- | --- |
+| `bpp.read` | 모든 `GET` |
+| `bpp.masterdata.write` | 기준정보 생성과 변경 |
+| `bpp.plan.write` | 계획 버전 생성과 삭제, 수치 입력, 항차 예상 채산 입력, 배선 계획 변경과 최적화 실행 |
+| `bpp.plan.confirm` | 계획 버전 확정 |
+| `bpp.close` | 월 마감 실행 |
+| `bpp.integration` | 적재 실행 |
+
+- 사용자 식별자는 JWT의 `sub`다. `created_by`, `updated_by`, `actor`에 이 값을 쓴다.
+- 운영 프로필은 발급자 주소(`spring.security.oauth2.resourceserver.jwt.issuer-uri`)를 환경 변수로 받는다.
+- `local` 프로필은 환경 변수 `BPP_LOCAL_JWT_SECRET`의 대칭 키로 서명한 토큰을 검증한다. 토큰을 만드는 도구는 `src/test` 아래에만 둔다.
+- 인증 없이 열리는 경로는 `/actuator/health`뿐이다.
+
+## 8. 오류 응답
+
+모든 오류는 RFC 9457 Problem Details(`application/problem+json`)로 응답한다. `type`은 `urn:bpp:problem:<code>` 형식이다.
+
+| code | HTTP | 상황 |
+| --- | --- | --- |
+| `validation-failed` | 400 | 요청 형식이나 값이 잘못됨. `errors` 배열에 필드별 사유 |
+| `unauthorized` | 401 | 토큰 없음 또는 무효 |
+| `forbidden` | 403 | scope 부족 |
+| `not-found` | 404 | 대상 없음 |
+| `plan-version-not-draft` | 409 | 확정된 버전을 바꾸려 함 |
+| `period-closed` | 409 | 마감된 월을 바꾸거나 다시 마감하려 함 |
+| `fx-rate-set-locked` | 409 | 잠긴 환율표를 바꾸려 함 |
+| `load-in-progress` | 409 | 같은 원천과 피드의 적재가 이미 진행 중 |
+| `optimistic-lock` | 409 | 동시 수정 충돌 |
+| `plan-version-not-confirmable` | 422 | 확정 조건 미충족. `errors`에 사유 |
+| `fx-rate-missing` | 422 | 환산에 필요한 환율이 없음. `errors`에 통화와 월 |
+| `close-preconditions-failed` | 422 | 월 마감 선행 조건 미충족 |
+
+도메인 예외는 `shared.DomainException`의 `sealed` 계층으로 두고, `platform`의 `@RestControllerAdvice` 한 곳에서 `switch` 패턴 매칭으로 변환한다.
+
+## 9. 설정
+
+| 속성 | 뜻 | 기본값 |
+| --- | --- | --- |
+| `bpp.plan.max-lines-per-request` | 수치 일괄 입력 한 번의 최대 줄 수 | `5000` |
+| `bpp.integration.chunk-size` | 적재 청크 크기 | `500` |
+| `bpp.integration.sources.<source>.mode` | `file`, `http`, `disabled` | `disabled` |
+| `bpp.integration.sources.<source>.inbox-dir` | 파일 모드의 수신 폴더 | 없음 |
+| `bpp.integration.sources.<source>.base-url` | HTTP 모드의 기준 주소 | 없음 |
+| `bpp.deployment.optimizer.mode` | `greedy`, `http` | `greedy` |
+| `bpp.deployment.optimizer.base-url` | HTTP 모드의 기준 주소 | 없음 |
+
+`<source>`는 `ops`, `cargo`, `finance`, `crm`, `market` 중 하나다. 속성은 `@ConfigurationProperties(prefix = "bpp")`가 붙은 `record` 하나로 받고 `@Validated`로 검증한다.
+
+프로필:
+
+| 프로필 | 용도 | DB | 인증 |
+| --- | --- | --- | --- |
+| `local` | 개발자 PC | `compose.yaml`의 PostgreSQL | 대칭 키 JWT |
+| `test` | 자동 테스트 | Testcontainers | `spring-security-test`의 가짜 JWT |
+| (기본) | 운영 | 환경 변수로 받은 접속 정보 | 발급자 주소로 검증 |
+
+## 10. 관측
+
+- 상태 확인: `/actuator/health` (DB 연결 포함)
+- 지표(Micrometer): `bpp.load.records`(태그 `source`, `feed`, `outcome`), `bpp.load.reconciliation.failures`, `bpp.job.duration`(태그 `type`, `status`), `bpp.close.duration`
+- 추적: OpenTelemetry. 적재 배치 ID와 작업 ID를 스팬 속성과 로그 MDC에 넣는다.
+- 감사 로그: 버전 확정, 버전 삭제, 월 마감, 적재 실행을 `audit_log`에 남긴다.
+
+## 11. 기술 기준선
+
+| 항목 | 선택 | 비고 |
+| --- | --- | --- |
+| JDK | Java 27 | 2026-09-15 정식 출시. 비LTS. 프리뷰와 인큐베이터 기능은 쓰지 않음 |
+| 프레임워크 | Spring Boot 4.2.0 | Java 17~27 지원, Spring Framework 7.1 |
+| 모듈 검증 | Spring Modulith 2.2.0 | Spring Boot 4.2 대응 라인 |
+| 빌드 | Gradle 9.8.0 이상, Kotlin DSL | 9.8.0부터 Java 27 지원 |
+| DB | PostgreSQL 19 | 2026-11-19 출시. 스키마는 15 이상이면 동작 |
+| 마이그레이션 | Flyway | 버전은 Spring Boot가 관리 |
+| 테스트 | JUnit, Testcontainers 2 | 버전은 Spring Boot가 관리 |
+
+결정 배경은 `docs/adr/0002-java-27-spring-boot-4-2.md`에 있다.
