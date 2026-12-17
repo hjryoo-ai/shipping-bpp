@@ -113,10 +113,17 @@ stateDiagram-v2
     3. `VOL_CEU`가 있는 (월, 항로)에는 `CAP_CEU`도 있다.
 - **INV-P7** 확정하면 그 버전의 환율표를 `locked`로 바꾼다. 확정과 같은 트랜잭션이다.
 - **INV-P8** 복사는 원본의 상태와 무관하게 가능하다. 새 버전은 `DRAFT`이고 원본의 모든 수치와 배선 계획을 가진다. 환율표는 요청에서 지정하지 않으면 원본과 같다.
+    - 복사본의 `fiscalYear`는 원본과 같아야 한다. 다르면 `400 validation-failed`(`pointer` `fiscalYear`)다. 원본 수치의 월을 옮기거나 버리지 않는다(INV-P2와 "모든 수치"를 함께 지키기 위해).
+- 다른 버전의 `baseVersionId`로 쓰이는 `DRAFT` 버전은 삭제하지 않고 `400 validation-failed`(`pointer` `planVersionId`)로 거부한다. `plan_version.base_version_id` 외래 키에 삭제 규칙이 없고, 복사본이 확정돼 있으면 그 값을 지울 수도 없기 때문이다. 복사본을 먼저 지워야 한다.
 
 ### 수치 일괄 입력
 
 `PUT /plan-versions/{id}/lines`는 요청에 담긴 줄만 덮어쓴다(upsert). `value`가 `null`인 줄은 삭제한다. 한 줄이라도 규칙을 어기면 아무것도 저장하지 않고 `400 validation-failed`로 줄별 사유를 돌려준다. 한 번에 최대 `bpp.plan.max-lines-per-request`줄이다.
+
+- 검사 순서: 버전이 없으면 `404`, 확정됐으면 `409`(INV-P1), 그다음 줄 검사(`400`). 최대 줄 수를 넘으면 줄을 보지 않고 `lines` 하나로 거부한다.
+- `value`는 반드시 있어야 한다. 빠지면 `400`(`lines[i].value`, "is required")이다. 빠진 필드를 삭제로 읽지 않는다. 삭제 줄(`value: null`)은 통화 규칙(INV-P4)을 보지 않는다.
+- 수량이 저장 자리수(소수 4자리, 정수 15자리)를 넘으면 반올림하지 않고 `400`이다(M1의 환율·연료 단가와 같다). 금액은 `Money`가 통화의 소수 자리로 `HALF_UP` 정규화한 뒤 저장한다(1절). 정규화 전 값이 음수면 INV-P5 위반이다.
+- 통화는 ISO 4217 코드이면서 기본 소수 자리가 있어야 한다(`XXX` 같은 코드는 받지 않는다).
 
 ## 4. 실적 (`performance`)
 

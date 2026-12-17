@@ -214,7 +214,7 @@ OAuth2 리소스 서버다. JWT의 `scope` 클레임으로 권한을 판단한�
 - 상태 확인: `/actuator/health` (DB 연결 포함)
 - 지표(Micrometer): `bpp.load.records`(태그 `source`, `feed`, `outcome`), `bpp.load.reconciliation.failures`, `bpp.job.duration`(태그 `type`, `status`), `bpp.close.duration`
 - 추적: OpenTelemetry. 적재 배치 ID와 작업 ID를 스팬 속성과 로그 MDC에 넣는다.
-- 감사 로그: 버전 확정, 버전 삭제, 월 마감, 적재 실행을 `audit_log`에 남긴다.
+- 감사 로그: 버전 확정, 버전 삭제, 월 마감, 적재 실행을 `audit_log`에 남긴다. 계획 버전은 `entity_type` `plan_version`, `action` `PLAN_VERSION_CONFIRMED`(`detail`: `code`, `fxRateSetId`)와 `PLAN_VERSION_DELETED`(`detail`: `code`)이고 변경과 같은 트랜잭션에서 쓴다.
 
 ## 11. 기술 기준선
 
