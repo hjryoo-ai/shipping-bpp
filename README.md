@@ -56,8 +56,8 @@
 | `docs/openapi.yaml` | OpenAPI 3.1 검증 통과 |
 | 문서 안의 Java 예시 | JDK 21에서 프리뷰 옵션으로 컴파일 확인. JDK 27에서는 확인하지 못함 |
 | Mermaid 그림 6개 | 문법 검사 통과. Mermaid 12.4.1과 헤드리스 Chrome으로 그려서 확인 |
-| `build.gradle.kts`, `application*.yaml`, `compose.yaml` | **실행해 보지 못함.** 스타터 이름은 Spring Boot 4.2.0 문서에서 확인했지만 빌드는 M0에서 처음 돌린다 |
-| `postgres:19` Docker 이미지, JDBC 드라이버, Flyway의 PostgreSQL 19 지원 | **확인하지 못함.** M0의 완료 조건에 확인과 대체 절차가 있다 |
+| `build.gradle.kts`, `application*.yaml`, `compose.yaml` | M0에서 확인. Gradle 9.9.4, JDK 27 툴체인으로 `./gradlew build` 통과. `local` 프로필로 `compose.yaml`의 DB에 붙어 Flyway 적용 |
+| `postgres:19` Docker 이미지, JDBC 드라이버, Flyway의 PostgreSQL 19 지원 | M0에서 확인. 이미지, 드라이버 42.7.14, Flyway 12.11.0 모두 동작. Flyway는 "검증한 최신 버전은 18"이라는 경고만 낸다 |
 
 ## 처음 설계안에서 달라진 점
 

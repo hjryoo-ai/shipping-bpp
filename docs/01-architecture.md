@@ -153,8 +153,10 @@ OAuth2 리소스 서버다. JWT의 `scope` 클레임으로 권한을 판단한�
 | `bpp.integration` | 적재 실행 |
 
 - 사용자 식별자는 JWT의 `sub`다. `created_by`, `updated_by`, `actor`에 이 값을 쓴다.
-- 운영 프로필은 발급자 주소(`spring.security.oauth2.resourceserver.jwt.issuer-uri`)를 환경 변수로 받는다.
-- `local` 프로필은 환경 변수 `BPP_LOCAL_JWT_SECRET`의 대칭 키로 서명한 토큰을 검증한다. 토큰을 만드는 도구는 `src/test` 아래에만 둔다.
+- 운영 프로필은 발급자 주소(`spring.security.oauth2.resourceserver.jwt.issuer-uri`)를 환경 변수(`SPRING_SECURITY_OAUTH2_RESOURCESERVER_JWT_ISSUERURI`)로 받는다. 설정 파일에는 쓰지 않는다. 값이 없으면 애플리케이션이 시작하지 않는다.
+- `local` 프로필은 환경 변수 `BPP_LOCAL_JWT_SECRET`(32바이트 이상)의 대칭 키(HS256)로 서명한 토큰을 검증한다. 토큰을 만드는 도구는 `src/test` 아래에만 둔다(`./gradlew -q localJwt --args='<sub> <scope>...'`).
+- `test` 프로필은 테스트가 실행마다 만든 키로 검증한다. 보통은 `spring-security-test`의 `jwt()`로 인증을 넣는다.
+- 컨트롤러는 행위자를 `Authentication#getName()`(JWT의 `sub`)으로 꺼내 서비스에 `String`으로 넘긴다.
 - 인증 없이 열리는 경로는 `/actuator/health`뿐이다.
 
 ## 8. 오류 응답
@@ -166,17 +168,24 @@ OAuth2 리소스 서버다. JWT의 `scope` 클레임으로 권한을 판단한�
 | `validation-failed` | 400 | 요청 형식이나 값이 잘못됨. `errors` 배열에 필드별 사유 |
 | `unauthorized` | 401 | 토큰 없음 또는 무효 |
 | `forbidden` | 403 | scope 부족 |
-| `not-found` | 404 | 대상 없음 |
+| `not-found` | 404 | 대상 없음. 없는 경로 포함 |
+| `method-not-allowed` | 405 | 경로는 있으나 그 HTTP 메서드를 받지 않음. `Allow` 헤더 포함 |
+| `not-acceptable` | 406 | `Accept`가 요구하는 형식으로 응답할 수 없음 |
 | `plan-version-not-draft` | 409 | 확정된 버전을 바꾸려 함 |
 | `period-closed` | 409 | 마감된 월을 바꾸거나 다시 마감하려 함 |
 | `fx-rate-set-locked` | 409 | 잠긴 환율표를 바꾸려 함 |
 | `load-in-progress` | 409 | 같은 원천과 피드의 적재가 이미 진행 중 |
 | `optimistic-lock` | 409 | 동시 수정 충돌 |
+| `unsupported-media-type` | 415 | 요청 본문의 `Content-Type`을 받지 않음 |
 | `plan-version-not-confirmable` | 422 | 확정 조건 미충족. `errors`에 사유 |
 | `fx-rate-missing` | 422 | 환산에 필요한 환율이 없음. `errors`에 통화와 월 |
 | `close-preconditions-failed` | 422 | 월 마감 선행 조건 미충족 |
+| `internal-error` | 500 | 예상하지 못한 오류. `detail`을 비우고 스택 트레이스는 로그에만 남김 |
 
 도메인 예외는 `shared.DomainException`의 `sealed` 계층으로 두고, `platform`의 `@RestControllerAdvice` 한 곳에서 `switch` 패턴 매칭으로 변환한다.
+
+- `405`, `406`, `415`, `500`은 Spring MVC가 직접 내는 상황이라 표에 따로 둔다. 업무 코드에서는 던지지 않는다.
+- 메서드 보안(`@PreAuthorize`)의 거부도 `403 forbidden`이다. 필터 체인의 `401`, `403`도 같은 형식으로 응답하고 `WWW-Authenticate: Bearer …` 헤더를 붙인다.
 
 ## 9. 설정
 

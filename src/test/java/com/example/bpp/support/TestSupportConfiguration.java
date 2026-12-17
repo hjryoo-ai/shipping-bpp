@@ -1,0 +1,36 @@
+package com.example.bpp.support;
+
+import com.example.bpp.platform.JobService;
+import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Primary;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.security.oauth2.jwt.JwtDecoder;
+
+/** Test-only beans. Imported by {@link IntegrationTest}. */
+@TestConfiguration(proxyBeanMethods = false)
+public class TestSupportConfiguration {
+
+    /** Replaces the application clock everywhere {@code Clock} is injected. */
+    @Bean
+    @Primary
+    TestClock testClock() {
+        return new TestClock();
+    }
+
+    /** Accepts tokens from {@link TestJwts#bearer}; rejects everything else with 401. */
+    @Bean
+    JwtDecoder testJwtDecoder() {
+        return TestJwts.decoder();
+    }
+
+    @Bean
+    DatabaseCleaner databaseCleaner(JdbcClient jdbc) {
+        return new DatabaseCleaner(jdbc);
+    }
+
+    @Bean
+    JobAwaiter jobAwaiter(JobService jobs) {
+        return new JobAwaiter(jobs);
+    }
+}

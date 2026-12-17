@@ -26,6 +26,18 @@
 - H2 같은 인메모리 DB로 대체하지 않는다. 스키마가 PostgreSQL 기능(트리거, `nulls not distinct`, `jsonb`)을 쓴다.
 - 인증은 `SecurityMockMvcRequestPostProcessors.jwt()`로 scope를 넣는다. 엔드포인트마다 "scope가 있으면 통과, 없으면 `403`, 토큰이 없으면 `401`"을 확인한다.
 
+### 테스트 도구 (`src/test/java/com/example/bpp/support`)
+
+| 도구 | 쓰임 |
+| --- | --- |
+| `@IntegrationTest` | API·모듈 통합 테스트의 유일한 구성. `@SpringBootTest` + MockMvc + `TestcontainersConfiguration` + `test` 프로필. 이것만 붙이면 컨텍스트 하나를 공유한다. `@MockitoBean`, `@TestPropertySource`, `@DirtiesContext`, 추가 `@Import`를 붙이지 않는다 |
+| `ResetTestStateExtension` | `@IntegrationTest`가 등록. 테스트마다 업무 테이블을 `TRUNCATE ... RESTART IDENTITY CASCADE`로 비우고(`account`, `flyway_schema_history` 제외) `TestClock`을 되돌린다 |
+| `TestClock` | 애플리케이션의 `Clock`을 대신한다. 기본 `2027-02-03T01:00:00Z`. `set`, `advance`로 옮긴다 |
+| `TestJwts` | `scopes("bpp.read")`는 MockMvc 요청에 JWT를 넣는다. `bearer(sub, scope...)`는 `test` 프로필에서만 통하는 실제 서명 토큰 |
+| `JobAwaiter` | 작업이 끝날 때까지 10ms 간격으로 확인한다(기본 10초 제한) |
+| `OpenApiContract` | 응답 JSON과 계약 비교(5절) |
+| `ProblemMatchers.problem(status, code)` | 오류 응답의 상태, `application/problem+json`, `type`, `code`, `Problem` 스키마를 한 번에 확인 |
+
 ## 3. 골든 데이터
 
 `src/test/resources/fixtures/golden-2027-01.sql`이다. 항로 2개, 2027년 1월, 계획 버전 `FY2027-BUDGET-V1`, 환율 KRW 0.0007과 EUR 1.1. 모든 이름과 수치는 가상이다.
@@ -139,6 +151,7 @@
 `docs/openapi.yaml`과 실제 응답이 어긋나지 않게 한다. 외부 검증 라이브러리를 더하지 않고 테스트 도우미 하나를 만든다.
 
 - `OpenApiContract.assertMatches(String json, String schemaName)`: yaml을 읽어(SnakeYAML은 이미 클래스패스에 있다) 응답 JSON이 그 스키마의 `required` 필드를 모두 갖고, `properties`에 없는 필드가 없고, `Decimal` 참조 필드가 문자열이며 패턴에 맞는지 확인한다.
+- 배열 응답은 `assertMatchesArrayOf(json, schemaName)`, 계약에 인라인으로 적힌 응답(예: `listLoads`의 페이지 객체)은 `assertMatchesResponse(json, operationId, status)`로 확인한다. `$ref`, `allOf`, `oneOf`, 배열 항목, `enum`, `format`(`date`, `date-time`은 UTC만, `uuid`)을 따라간다.
 - 엔드포인트마다 성공 응답 하나와 오류 응답 하나(`Problem`)에 대해 호출한다.
 - yaml을 `src/test/resources`에 따로 두지 않는다. 빌드가 `docs/openapi.yaml`과 `docs/sql/`을 테스트 클래스패스의 `contract/` 아래로 복사한다(`build.gradle.kts`의 `processTestResources`).
 

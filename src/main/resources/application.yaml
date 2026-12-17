@@ -1,9 +1,14 @@
-# Draft. Milestone M0 confirms each Spring property name against the Spring Boot 4.2 reference
-# and proves the behaviour with a test (virtual threads, schema validation).
+# Spring property names below were checked against the Spring Boot 4.2.0 reference in milestone M0.
+# ApplicationContextTests proves virtual threads; the context starts with ddl-auto=validate.
 #
 # Database connection in production comes from the standard environment variables
 # SPRING_DATASOURCE_URL, SPRING_DATASOURCE_USERNAME and SPRING_DATASOURCE_PASSWORD.
 # Nothing is hard-coded here. The local profile and the tests supply their own.
+#
+# JWT validation in production uses the issuer from the environment variable
+# SPRING_SECURITY_OAUTH2_RESOURCESERVER_JWT_ISSUERURI (spring.security.oauth2.resourceserver.jwt.issuer-uri).
+# It is deliberately not set here: without it (and outside the local and test profiles) there is no
+# JwtDecoder and the application does not start.
 spring:
   application:
     name: shipping-bpp
@@ -15,6 +20,8 @@ spring:
     hibernate:
       ddl-auto: validate
 
+# Every bpp.* property is bound to com.example.bpp.platform.BppProperties and validated at startup.
+# The values below are the defaults; see docs/01-architecture.md section 9.
 bpp:
   plan:
     max-lines-per-request: 5000
@@ -23,3 +30,8 @@ bpp:
   deployment:
     optimizer:
       mode: greedy
+
+# Log correlation: trace and span ids, plus the job id that JobService puts in the MDC (key jobId).
+logging:
+  pattern:
+    correlation: "[%X{traceId:-},%X{spanId:-},%X{jobId:-}] "

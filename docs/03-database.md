@@ -2,7 +2,7 @@
 
 스키마의 기준은 `src/main/resources/db/migration/V1__baseline.sql`이다. 이 문서는 그 파일을 읽는 방법과 지켜야 할 규칙을 설명한다. 둘이 어긋나면 SQL 파일이 맞고 이 문서를 고친다.
 
-`V1__baseline.sql`, 골든 데이터, 기준 SQL 두 개는 PostgreSQL 19.0 엔진(PGlite, 인프로세스 빌드)에서 실행해 확인했다. 서버로 띄운 PostgreSQL에서의 확인은 M0에서 한다.
+`V1__baseline.sql`, 골든 데이터, 기준 SQL 두 개는 PostgreSQL 19.0 엔진(PGlite, 인프로세스 빌드)에서 실행해 확인했다. 서버로 띄운 PostgreSQL 19.0(`postgres:19` 이미지)에서도 M0에서 Flyway 적용을 확인했다(`FlywayMigrationTests`).
 
 ## 1. 규칙
 

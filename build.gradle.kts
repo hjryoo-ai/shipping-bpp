@@ -1,7 +1,7 @@
 import org.springframework.boot.gradle.plugin.SpringBootPlugin
 
-// Draft build script. Starter names follow the Spring Boot 4.2.0 reference documentation.
-// It has not been run against Maven Central yet: milestone M0 verifies it with ./gradlew build.
+// Starter names follow the Spring Boot 4.2.0 reference documentation.
+// Verified in milestone M0: every coordinate resolves from Maven Central and ./gradlew build passes.
 
 plugins {
     java
@@ -70,4 +70,13 @@ tasks.processTestResources {
         include("sql/**")
         into("contract")
     }
+}
+
+// Prints a JWT for the local profile, signed with BPP_LOCAL_JWT_SECRET. The tool lives in src/test only.
+// Usage: ./gradlew -q localJwt --args='alice bpp.read bpp.plan.write'
+tasks.register<JavaExec>("localJwt") {
+    group = "application"
+    description = "Prints a JWT for the local profile (needs BPP_LOCAL_JWT_SECRET)."
+    classpath = sourceSets["test"].runtimeClasspath
+    mainClass = "com.example.bpp.support.LocalJwtTool"
 }

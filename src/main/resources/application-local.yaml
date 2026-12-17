@@ -1,5 +1,6 @@
-# Local profile: database from compose.yaml. Security for this profile is set up in milestone M1
-# (symmetric-key JWT from the BPP_LOCAL_JWT_SECRET environment variable).
+# Local profile: database from compose.yaml.
+# JWTs are HS256 tokens signed with the key in the environment variable BPP_LOCAL_JWT_SECRET
+# (at least 32 bytes). Create one with: ./gradlew localJwt --args='<subject> <scope>...'
 spring:
   datasource:
     url: jdbc:postgresql://localhost:5432/bpp

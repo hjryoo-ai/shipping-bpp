@@ -1,0 +1,16 @@
+# Test profile. The database comes from TestcontainersConfiguration (@ServiceConnection) and the
+# JwtDecoder from TestSupportConfiguration. Property names were checked against the configuration
+# metadata in the Spring Boot 4.2.0 jars (spring-boot-micrometer-metrics, spring-boot-micrometer-tracing,
+# spring-boot-opentelemetry).
+management:
+  otlp:
+    metrics:
+      export:
+        enabled: false
+  tracing:
+    export:
+      enabled: false
+  logging:
+    export:
+      otlp:
+        enabled: false

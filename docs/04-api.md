@@ -12,6 +12,9 @@
 - 생성은 `201`과 본문, 본문 없는 변경은 `204`, 비동기 작업은 `202`와 `Location: /api/v1/jobs/{jobId}` 헤더, 그리고 작업 본문.
 - 목록은 계약에 `page`와 `size`가 있는 것만 페이지로 나눈다.
 - 오류는 `application/problem+json`. 코드 목록은 `docs/01-architecture.md`의 오류 응답 표.
+- 자연 키가 이미 있는 자원을 만들려 하면(선박 IMO 번호, 항로 코드, 환율표 코드) `400 validation-failed`이고 `errors`의 `pointer`가 그 필드(`imoNumber`, `code`)다. 동시에 만들어 DB 유일 조건에 걸려도 같은 응답이다.
+- `errors`의 `pointer`는 요청 본문의 루트에서 센다. 본문이 객체면 `lines[2].value`, 배열이면 `[2].rateToUsd`, 배열의 항목 자체면 `[2]`, 본문 전체면 `$`.
+- `PUT /fx-rate-sets/{id}/rates`와 `PUT /fuel-prices`는 요청에 담긴 줄만 덮어쓰고 나머지는 둔다. 같은 키(월과 통화, 월과 등급)가 두 번 나오거나, 환율의 통화가 ISO 4217 코드가 아니거나, 저장 자리수(환율 소수 8자리, 연료 단가 소수 2자리)를 넘으면 반올림하지 않고 `400`으로 거부하며 아무것도 저장하지 않는다.
 - 응답에 엔터티를 그대로 내보내지 않는다. `internal/web`의 응답 `record`로 변환한다.
 
 ## 2. 구현 규칙
