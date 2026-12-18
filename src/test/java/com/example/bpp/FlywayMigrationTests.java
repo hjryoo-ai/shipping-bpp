@@ -48,7 +48,7 @@ class FlywayMigrationTests {
 
         assertThat(applied).containsExactly(
                 "V1__baseline.sql", "V2__spring_batch_metadata.sql", "V3__load_batch_single_active.sql",
-                "V4__deployment_assignment_guard.sql");
+                "V4__deployment_assignment_guard.sql", "V5__plan_line_guard_old_version.sql");
     }
 
     /** V1 guards plan versions and their lines (INV-P1); V4 guards the deployment plan (INV-D2). */

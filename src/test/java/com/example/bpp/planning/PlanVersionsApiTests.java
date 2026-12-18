@@ -164,6 +164,63 @@ class PlanVersionsApiTests {
     }
 
     @Test
+    @DisplayName("INV-P1 DB 트리거가 확정된 버전의 수치를 DRAFT 버전으로 옮기는 수정을 막는다(SQLSTATE 23514, V5)")
+    void triggerRefusesMovingLinesOutOfAConfirmedVersion() {
+        confirmableLines();
+        data.confirm(version);
+        long draft = data.draft("FY2027-BUDGET-V2", rates);
+        List<String> before = data.storedLines(version);
+
+        assertCheckViolation(() -> jdbc.sql("update plan_line set plan_version_id = :draft where plan_version_id = :id")
+                .param("draft", draft).param("id", version).update());
+
+        assertThat(data.storedLines(version)).isEqualTo(before).hasSize(3);
+        assertThat(data.storedLines(draft)).isEmpty();
+    }
+
+    @Test
+    @DisplayName("INV-P1 DB 트리거가 DRAFT 버전의 수치를 확정된 버전으로 옮기는 수정을 막는다(SQLSTATE 23514)")
+    void triggerRefusesMovingLinesIntoAConfirmedVersion() {
+        confirmableLines();
+        data.confirm(version);
+        long draft = data.draft("FY2027-BUDGET-V2", rates);
+        data.lines(draft, quantity("2027-02", "KR-EU", "VOL_CEU", "500"));
+        List<String> before = data.storedLines(version);
+
+        assertCheckViolation(() -> jdbc.sql("update plan_line set plan_version_id = :id where plan_version_id = :draft")
+                .param("id", version).param("draft", draft).update());
+
+        assertThat(data.storedLines(version)).isEqualTo(before);
+        assertThat(data.storedLines(draft)).hasSize(1);
+    }
+
+    @Test
+    @DisplayName("INV-P1 DB 트리거는 DRAFT 버전 사이의 이동, DRAFT 수치의 삭제, 수치가 있는 DRAFT 버전의 삭제를 막지 않는다")
+    void triggerLetsDraftLinesMoveAndDraftVersionsBeDeleted() {
+        confirmableLines();
+        long other = data.draft("FY2027-BUDGET-V2", rates);
+
+        int moved = jdbc.sql("update plan_line set plan_version_id = :other where plan_version_id = :id "
+                        + "and account_id = (select id from account where code = 'COST_PORT')")
+                .param("other", other).param("id", version).update();
+        int deleted = jdbc.sql("delete from plan_line where plan_version_id = :id "
+                        + "and account_id = (select id from account where code = 'CAP_CEU')")
+                .param("id", version).update();
+
+        assertThat(moved).isEqualTo(1);
+        assertThat(deleted).isEqualTo(1);
+        assertThat(data.storedLines(version)).hasSize(1);
+        assertThat(data.storedLines(other)).hasSize(1);
+
+        // The lines go with the version through the foreign key cascade.
+        planVersions.delete(other, "alice");
+        planVersions.delete(version, "alice");
+
+        assertThat(data.count("plan_line")).isZero();
+        assertThat(data.count("plan_version")).isZero();
+    }
+
+    @Test
     @DisplayName("INV-P7 확정과 같은 트랜잭션에서 환율표를 잠그고, 잠긴 환율표는 바뀌지 않는다")
     void confirmationLocksTheFxRateSet() {
         confirmableLines();

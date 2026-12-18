@@ -1,6 +1,6 @@
 # 03. 데이터베이스
 
-스키마의 기준은 `src/main/resources/db/migration`의 마이그레이션이다. 업무 테이블은 `V1__baseline.sql`, Spring Batch 메타 테이블은 `V2__spring_batch_metadata.sql`, 적재 배치의 동시 실행 방지 인덱스는 `V3__load_batch_single_active.sql`, 확정된 버전의 배선 계획을 지키는 트리거는 `V4__deployment_assignment_guard.sql`에 있다. 이 문서는 그 파일을 읽는 방법과 지켜야 할 규칙을 설명한다. 둘이 어긋나면 SQL 파일이 맞고 이 문서를 고친다.
+스키마의 기준은 `src/main/resources/db/migration`의 마이그레이션이다. 업무 테이블은 `V1__baseline.sql`, Spring Batch 메타 테이블은 `V2__spring_batch_metadata.sql`, 적재 배치의 동시 실행 방지 인덱스는 `V3__load_batch_single_active.sql`, 확정된 버전의 배선 계획을 지키는 트리거는 `V4__deployment_assignment_guard.sql`, 계획 수치 트리거 함수의 보완은 `V5__plan_line_guard_old_version.sql`에 있다. 이 문서는 그 파일을 읽는 방법과 지켜야 할 규칙을 설명한다. 둘이 어긋나면 SQL 파일이 맞고 이 문서를 고친다.
 
 `V1__baseline.sql`, 골든 데이터, 기준 SQL 두 개는 PostgreSQL 19.0 엔진(PGlite, 인프로세스 빌드)에서 실행해 확인했다. 서버로 띄운 PostgreSQL 19.0(`postgres:19` 이미지)에서도 M0에서 Flyway 적용을 확인했다(`FlywayMigrationTests`).
 
@@ -71,7 +71,7 @@ erDiagram
 
 | 규칙 | 수단 |
 | --- | --- |
-| INV-P1 확정 버전과 수치의 불변 | 트리거 `trg_plan_version_guard`, `trg_plan_line_guard`. 위반 시 SQLSTATE `23514` |
+| INV-P1 확정 버전과 수치의 불변 | 트리거 `trg_plan_version_guard`, `trg_plan_line_guard`. `trg_plan_version_guard`는 확정된 버전 행의 수정과 삭제를, `trg_plan_line_guard`는 확정된 버전의 수치에 대한 삽입·수정·삭제를 거부. 수치의 수정은 바꾸기 전과 뒤의 버전을 모두 봄(V5). 위반 시 SQLSTATE `23514` |
 | INV-D2 확정 버전의 배선 계획 불변 | 트리거 `trg_deployment_assignment_guard`(V4). 확정된 버전의 배정에 대한 삽입·수정·삭제를 거부. 수정은 바꾸기 전과 뒤의 버전을 모두 봄. 위반 시 SQLSTATE `23514` |
 | 확정 상태와 확정 정보의 일치 | `ck_plan_version_confirmed` |
 | INV-P3 계획 수치의 유일성 | `uq_plan_line` |
@@ -135,6 +135,9 @@ erDiagram
     - 잡 저장소의 생성 트랜잭션 격리 수준은 `spring.batch.jdbc.isolation-level-for-create=read-committed`다. 기본값 `SERIALIZABLE`은 PostgreSQL에서 원천 여러 개가 동시에 잡을 만들 때 직렬화 실패를 낼 수 있다. 적재 잡은 실행마다 식별 파라미터(`loadBatchId`)가 달라 같은 잡 인스턴스를 두 번 만들 일이 없으므로 `READ COMMITTED`로 충분하다.
 - `V3__load_batch_single_active.sql`(M3)은 INV-L2의 2차 방어선인 부분 유일 인덱스 `uq_load_batch_active`를 더한다. 1차 방어선은 제출 시점의 점유(`docs/05-integration-batch.md` 4절)다.
 - `V4__deployment_assignment_guard.sql`(M6 이후 추가)은 INV-D2의 2차 방어선인 트리거 `trg_deployment_assignment_guard`와 함수 `deployment_assignment_guard()`를 더한다. V1의 `plan_line_guard`와 같은 방식이다. 1차 방어선은 `deployment`의 상태 검사와 버전 행 잠금(`docs/02-domain-model.md` 7절)이다. 트리거는 확정된 버전의 줄만 거부하므로 `DRAFT` 버전의 배선 저장, 확정된 버전을 원본으로 한 복사(새 `DRAFT` 버전에 삽입), `DRAFT` 버전 삭제의 `on delete cascade`, 배정이 있는 버전의 확정(`plan_version`만 바뀜)은 그대로 된다.
+- `V5__plan_line_guard_old_version.sql`(M6 이후 추가)은 트리거 함수 `plan_line_guard()`만 `create or replace`로 바꾼다. V1의 함수는 `UPDATE`에서 바꾼 뒤의 버전(`new.plan_version_id`)만 봐서, `update plan_line set plan_version_id = <DRAFT> where plan_version_id = <CONFIRMED>`처럼 확정된 버전의 수치를 다른 버전으로 옮기는 SQL을 막지 못했다(INV-P1의 2차 방어선에 난 빈틈). V5부터는 V4의 `deployment_assignment_guard`와 같은 모양으로, `UPDATE`와 `DELETE`는 바꾸기 전 버전을, `INSERT`와 `UPDATE`는 바꾼 뒤 버전을 본다. 트리거 `trg_plan_line_guard`의 정의, 오류 메시지, SQLSTATE `23514`는 그대로다. `DRAFT` 버전의 수치 입력과 삭제, 버전 복사(새 `DRAFT` 버전에 삽입), 수치나 배정이 있는 `DRAFT` 버전의 삭제(`on delete cascade`. 부모 행이 먼저 지워져 상태 조회가 `null`이므로 거부하지 않는다), 확정은 그대로 된다.
+    - `plan_version_guard()`에는 같은 빈틈이 없다. 트리거가 `update or delete`에만 걸리고 `old.status`를 보므로 확정된 행은 어떤 수정(상태, 식별자 포함)과 삭제로도 바뀌지 않는다. 확정(`DRAFT` → `CONFIRMED`)은 `old.status`가 `DRAFT`라 통과한다. 처음부터 `CONFIRMED`로 넣는 삽입은 기존의 확정된 버전을 바꾸지 않고, 그 버전에는 `trg_plan_line_guard`가 수치를 넣지 못하게 하므로 INV-P1의 빈틈이 아니다.
+    - 행 트리거는 `TRUNCATE`에 반응하지 않는다. `TRUNCATE`는 테이블 소유자 권한이 필요한 운영 작업이고 테스트의 데이터 정리(`DatabaseCleaner`)가 쓰므로 막지 않는다.
 - 스키마를 바꾸면 이 문서의 표와 ERD를 같은 변경에서 고친다.
 
 ## 7. 인덱스

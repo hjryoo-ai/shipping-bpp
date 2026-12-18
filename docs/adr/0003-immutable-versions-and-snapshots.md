@@ -33,3 +33,8 @@
 
 - M6은 `deployment_assignment`에 트리거를 두지 않아 INV-D2가 애플리케이션 검사(상태 검사와 버전 행 잠금) 한 겹으로만 지켜졌다. 이 결정의 "두 겹"과 어긋났다.
 - `V4__deployment_assignment_guard.sql`이 `plan_line_guard`와 같은 방식의 트리거 `trg_deployment_assignment_guard`를 더한다. 확정된 버전의 배정에 대한 삽입·수정·삭제는 SQLSTATE `23514`다. 근거와 범위는 `docs/03-database.md` 3절과 6절.
+
+### 2026-12-18 계획 수치 트리거의 수정 검사 보완 (M6 이후)
+
+- V1의 `plan_line_guard()`는 `UPDATE`에서 바꾼 뒤의 버전만 봤다. 그래서 확정된 버전의 수치를 `plan_version_id`를 바꿔 `DRAFT` 버전으로 옮기는 SQL이 트리거를 통과했다. 애플리케이션은 이런 수정을 하지 않지만, 우회 경로를 막는다는 이 결정의 목적에 어긋났다.
+- `V5__plan_line_guard_old_version.sql`이 함수만 바꿔 수정의 바꾸기 전과 뒤 버전을 모두 본다(V4의 배선 계획 트리거와 같은 모양). 트리거 정의와 SQLSTATE `23514`는 그대로다. `plan_version_guard()`에는 같은 빈틈이 없다. 근거는 `docs/03-database.md` 6절.
