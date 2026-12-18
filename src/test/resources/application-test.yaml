@@ -7,9 +7,13 @@ management:
     metrics:
       export:
         enabled: false
+  # Spans are still made (export only is off) and RecordingSpanProcessor sees them. Every trace is
+  # sampled so that tests can observe spans; the default samples 10% (docs/01-architecture.md section 10).
   tracing:
     export:
       enabled: false
+    sampling:
+      probability: 1.0
   logging:
     export:
       otlp:

@@ -251,7 +251,18 @@ OAuth2 리소스 서버다. JWT의 `scope` 클레임으로 권한을 판단한�
 
 - 상태 확인: `/actuator/health` (DB 연결 포함)
 - 지표(Micrometer): `bpp.load.records`(태그 `source`, `feed`, `outcome`), `bpp.load.reconciliation.failures`, `bpp.job.duration`(태그 `type`, `status`), `bpp.close.duration`(태그 `status`)
-- 추적: OpenTelemetry. 적재 배치 ID와 작업 ID를 스팬 속성과 로그 MDC에 넣는다.
+- 추적: OpenTelemetry. 적재 배치 ID와 작업 ID를 스팬 속성과 로그 MDC에 넣는다. 스팬은 Spring Boot가 구성한 `OpenTelemetry` 빈에서 받은 `Tracer`(OpenTelemetry API)로 만든다. 계측 범위 이름은 모듈 이름(`com.example.bpp.platform`, `com.example.bpp.integration`)이다.
+
+| 스팬 | 만드는 곳 | 범위 | 속성 |
+| --- | --- | --- | --- |
+| `bpp.job` | `platform`의 작업 실행기 | 작업 실행 한 번. 가상 스레드에서 시작해 작업 상태를 기록한 뒤 끝난다 | `bpp.job.id`(작업 ID), `bpp.job.type`(`JobType` 이름) |
+| `bpp.load.batch` | `integration`의 적재 실행 | 적재 배치 하나. 배치 행을 만든 뒤 시작해 원천에 결과를 알린 뒤 끝난다. `bpp.job`의 하위 스팬 | `bpp.load.batch.id`(정수), `bpp.load.source`(`SourceSystem` 이름), `bpp.load.feed`(`Feed` 이름) |
+
+- 속성에는 위 값만 넣는다. 페이로드, URL, 커서, 사용자 식별 정보(`requestedBy` 포함), 예외 메시지는 넣지 않는다.
+- 실패: 작업 본문이 예외를 던지면 `bpp.job`의 상태를 `ERROR`로 두고 `error.type`에 예외 클래스의 전체 이름을 넣는다. 배치가 `FAILED`로 끝나거나 배치 처리 중 예외가 나가면 `bpp.load.batch`의 상태를 `ERROR`로 둔다(예외가 나간 경우에만 `error.type`). `RECON_FAILED`는 업무상 결과라 `ERROR`가 아니다. 상태 설명은 비우고 예외 이벤트(`recordException`)는 남기지 않는다. 예외 메시지에 내부 정보가 있을 수 있기 때문이다(5절 "작업의 실패 사유"). 원인은 같은 `traceId`의 로그에서 본다.
+- 요청 추적과의 관계: 작업 실행기는 `submit`을 부른 스레드의 추적 컨텍스트(`io.opentelemetry.context.Context.current()`)를 작업 스레드로 넘긴다. 그래서 요청이 제출한 작업의 `bpp.job`은 그 요청의 추적에 들어가 같은 `traceId`를 쓴다. 부모는 제출 시점의 현재 스팬이고(웹 요청이면 Spring Security의 `secured request`), 그 위가 요청의 서버 스팬(`http post /api/v1/...`)이다. 작업은 비동기로 돌므로 보통 요청 스팬이 `bpp.job`보다 먼저 끝난다. 제출한 스레드에 현재 스팬이 없으면 `bpp.job`이 새 추적의 루트 스팬이다. 이를 위해 따로 만든 전달 장치는 없다. OpenTelemetry의 `Context.wrap(Runnable)` 한 번뿐이다.
+- 로그: 작업 스레드에서는 `bpp.job`이나 `bpp.load.batch`가 현재 스팬이므로 로그의 `traceId`, `spanId`(MDC)가 그 스팬을 가리킨다. 로그 패턴은 `application.yaml`의 `logging.pattern.correlation`.
+- 표본 추출: Spring Boot 기본값(`management.tracing.sampling.probability` = `0.1`, 부모 기반)을 바꾸지 않는다. 요청 스팬을 부모로 둔 작업은 부모의 결정을 따른다. `test` 프로필은 `1.0`이고, 테스트는 `SpanProcessor` 빈(`support.RecordingSpanProcessor`)으로 끝난 스팬을 본다. 전송(`management.tracing.export.enabled`)은 `test` 프로필에서 꺼져 있어도 스팬은 만들어진다.
 - 감사 로그: 버전 확정, 버전 삭제, 월 마감, 적재 실행을 `audit_log`에 남긴다. 계획 버전은 `entity_type` `plan_version`, `action` `PLAN_VERSION_CONFIRMED`(`detail`: `code`, `fxRateSetId`)와 `PLAN_VERSION_DELETED`(`detail`: `code`)이고 변경과 같은 트랜잭션에서 쓴다. 적재는 `entity_type` `load_batch`, `action` `LOAD_BATCH_FINISHED`이고 형식은 `docs/05-integration-batch.md` 4절의 "기록". 월 마감은 `entity_type` `period_close`, `action` `PERIOD_CLOSED`, `entity_id` 월(`2027-01`)이고 `CLOSED` 전환과 같은 트랜잭션에서 쓴다(`detail`은 `docs/05-integration-batch.md` 5절).
 
 ## 11. 기술 기준선

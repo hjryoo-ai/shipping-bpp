@@ -25,6 +25,7 @@ public final class ResetTestStateExtension implements BeforeEachCallback {
         ApplicationContext applicationContext = SpringExtension.getApplicationContext(context);
         applicationContext.getBean(DatabaseCleaner.class).truncateBusinessTables();
         applicationContext.getBean(TestClock.class).reset();
+        applicationContext.getBean(RecordingSpanProcessor.class).clear();
         emptyInboxes(applicationContext.getBean(BppProperties.class));
     }
 

@@ -33,4 +33,10 @@ public class TestSupportConfiguration {
     JobAwaiter jobAwaiter(JobService jobs) {
         return new JobAwaiter(jobs);
     }
+
+    /** Added to the auto-configured {@code SdkTracerProvider} with the other {@code SpanProcessor} beans. */
+    @Bean
+    RecordingSpanProcessor recordingSpanProcessor() {
+        return new RecordingSpanProcessor();
+    }
 }

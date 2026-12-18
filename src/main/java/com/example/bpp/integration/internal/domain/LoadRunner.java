@@ -4,6 +4,12 @@ import com.example.bpp.integration.internal.persistence.FeedCursorRepository;
 import com.example.bpp.integration.internal.persistence.LoadBatchRepository;
 import com.example.bpp.platform.JobContext;
 import com.example.bpp.platform.UserVisibleMessage;
+import io.opentelemetry.api.OpenTelemetry;
+import io.opentelemetry.api.common.AttributeKey;
+import io.opentelemetry.api.trace.Span;
+import io.opentelemetry.api.trace.StatusCode;
+import io.opentelemetry.api.trace.Tracer;
+import io.opentelemetry.context.Scope;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -23,12 +29,21 @@ import org.springframework.transaction.support.TransactionTemplate;
  * The body of a load job: for each feed in order, fetch a page, run it as one batch, and go on until
  * there is nothing more or a batch does not end {@code APPLIED} ({@code docs/05-integration-batch.md}
  * section 4, "적재 한 번의 범위"). Runs on the job's virtual thread, outside any transaction.
+ *
+ * <p>Each batch is one span {@value #SPAN_NAME}, a child of the job's span, with the batch id, source and
+ * feed as attributes ({@code docs/01-architecture.md} section 10). A batch that ends {@code FAILED}, or
+ * whose processing throws, sets the span status to error with the exception class only.
  */
 @Component
 class LoadRunner {
 
     static final String MDC_LOAD_BATCH_ID = "loadBatchId";
     static final String RESULT_KEY = "loadBatchIds";
+    static final String SPAN_NAME = "bpp.load.batch";
+    static final AttributeKey<Long> BATCH_ID = AttributeKey.longKey("bpp.load.batch.id");
+    static final AttributeKey<String> SOURCE = AttributeKey.stringKey("bpp.load.source");
+    static final AttributeKey<String> FEED = AttributeKey.stringKey("bpp.load.feed");
+    static final AttributeKey<String> ERROR_TYPE = AttributeKey.stringKey("error.type");
 
     private static final Logger log = LoggerFactory.getLogger(LoadRunner.class);
 
@@ -40,10 +55,11 @@ class LoadRunner {
     private final LoadMetrics metrics;
     private final TransactionTemplate transaction;
     private final Clock clock;
+    private final Tracer tracer;
 
     LoadRunner(JobOperator jobOperator, LoadJobFactory jobFactory, LoadBatchCompletion completion,
             LoadBatchRepository batches, FeedCursorRepository cursors, LoadMetrics metrics,
-            PlatformTransactionManager transactionManager, Clock clock) {
+            PlatformTransactionManager transactionManager, Clock clock, OpenTelemetry openTelemetry) {
         this.jobOperator = jobOperator;
         this.jobFactory = jobFactory;
         this.completion = completion;
@@ -52,6 +68,7 @@ class LoadRunner {
         this.metrics = metrics;
         this.transaction = new TransactionTemplate(transactionManager);
         this.clock = clock;
+        this.tracer = openTelemetry.getTracer("com.example.bpp.integration");
     }
 
     /**
@@ -105,7 +122,12 @@ class LoadRunner {
         Long id = transaction.execute(status -> batches.insertReceiving(client.source(), feed, job.jobId(), startedAt));
         BatchRun run = new BatchRun(id, client.source(), feed, page, startedAt);
         MDC.put(MDC_LOAD_BATCH_ID, String.valueOf(id));
-        try {
+        Span span = tracer.spanBuilder(SPAN_NAME)
+                .setAttribute(BATCH_ID, id)
+                .setAttribute(SOURCE, client.source().name())
+                .setAttribute(FEED, feed.name())
+                .startSpan();
+        try (Scope _ = span.makeCurrent()) {
             log.info("Load batch {} started: {} {} from {}", id, client.source(), feed, page.origin());
             JobExecution execution = null;
             Throwable failure = null;
@@ -117,6 +139,9 @@ class LoadRunner {
             }
             BatchResult result = completion.complete(job, run, execution, failure);
             metrics.finished(result.batch());
+            if (result.status() == LoadStatus.FAILED) {
+                span.setStatus(StatusCode.ERROR);
+            }
             log.info("Load batch {} ended {}: received {}, applied {}, skipped {}, rejected {}{}", id,
                     result.status(), result.batch().receivedCount(), result.batch().appliedCount(),
                     result.batch().skippedCount(), result.batch().rejectedCount(),
@@ -128,7 +153,12 @@ class LoadRunner {
                         + " but the source could not be told: " + UserVisibleMessage.describe(e), e);
             }
             return result;
+        } catch (RuntimeException e) {
+            span.setAttribute(ERROR_TYPE, e.getClass().getName());
+            span.setStatus(StatusCode.ERROR);
+            throw e;
         } finally {
+            span.end();
             MDC.remove(MDC_LOAD_BATCH_ID);
         }
     }

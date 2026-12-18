@@ -13,9 +13,17 @@ import com.example.bpp.shared.NotFoundException;
 import com.example.bpp.shared.Violation;
 import com.example.bpp.support.IntegrationTest;
 import com.example.bpp.support.JobAwaiter;
+import com.example.bpp.support.RecordingSpanProcessor;
 import com.example.bpp.support.TestClock;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.Timer;
+import io.opentelemetry.api.OpenTelemetry;
+import io.opentelemetry.api.common.AttributeKey;
+import io.opentelemetry.api.trace.Span;
+import io.opentelemetry.api.trace.SpanKind;
+import io.opentelemetry.api.trace.StatusCode;
+import io.opentelemetry.context.Scope;
+import io.opentelemetry.sdk.trace.data.SpanData;
 import java.math.BigDecimal;
 import java.time.Duration;
 import java.time.Instant;
@@ -58,6 +66,12 @@ class JobServiceTests {
 
     @Autowired
     InterruptedJobCleaner cleaner;
+
+    @Autowired
+    RecordingSpanProcessor spans;
+
+    @Autowired
+    OpenTelemetry openTelemetry;
 
     @Test
     void runsTheBodyAndStoresItsResult() {
@@ -262,6 +276,68 @@ class JobServiceTests {
         assertThat(interrupted.finishedAt()).isEqualTo(Instant.parse("2027-03-01T00:00:00Z"));
         assertThat(jobs.find(running).orElseThrow().status()).isEqualTo(JobStatus.FAILED);
         assertThat(jobs.find(succeeded).orElseThrow().status()).isEqualTo(JobStatus.SUCCEEDED);
+    }
+
+    // Tracing, docs/01-architecture.md section 10
+
+    static final AttributeKey<String> SPAN_JOB_ID = AttributeKey.stringKey("bpp.job.id");
+    static final AttributeKey<String> SPAN_JOB_TYPE = AttributeKey.stringKey("bpp.job.type");
+    static final AttributeKey<String> SPAN_ERROR_TYPE = AttributeKey.stringKey("error.type");
+
+    @Test
+    void endsOneSpanPerRunWithTheJobIdAndType() {
+        AtomicReference<String> traceIdInBody = new AtomicReference<>();
+        AtomicReference<String> mdcTraceId = new AtomicReference<>();
+
+        JobView submitted = jobs.submit(JobType.MONTH_END_CLOSE, "alice", Map.of("period", "2027-01"), context -> {
+            traceIdInBody.set(Span.current().getSpanContext().getTraceId());
+            mdcTraceId.set(MDC.get("traceId"));
+            return Map.of();
+        });
+        assertThat(awaiter.awaitTermination(submitted.id()).status()).isEqualTo(JobStatus.SUCCEEDED);
+
+        SpanData span = spans.awaitEnded("bpp.job", SPAN_JOB_ID, submitted.id().toString());
+        assertThat(span.getKind()).isEqualTo(SpanKind.INTERNAL);
+        assertThat(span.getAttributes().asMap()).containsOnlyKeys(SPAN_JOB_ID, SPAN_JOB_TYPE);
+        assertThat(span.getAttributes().get(SPAN_JOB_TYPE)).isEqualTo("MONTH_END_CLOSE");
+        assertThat(span.getStatus().getStatusCode()).isEqualTo(StatusCode.UNSET);
+        assertThat(span.getParentSpanContext().isValid()).as("no span was current at submit").isFalse();
+        // The body runs inside the span, and log lines in it carry the trace id.
+        assertThat(traceIdInBody.get()).isEqualTo(span.getTraceId());
+        assertThat(mdcTraceId.get()).isEqualTo(span.getTraceId());
+    }
+
+    @Test
+    void endsTheSpanOfAFailedRunWithAnErrorStatusAndTheExceptionClassOnly() {
+        JobView submitted = jobs.submit(JobType.OPTIMIZE_DEPLOYMENT, "alice", Map.of(), context -> {
+            throw new IllegalStateException(SECRET_LOOKING_MESSAGE);
+        });
+        assertThat(awaiter.awaitTermination(submitted.id()).status()).isEqualTo(JobStatus.FAILED);
+
+        SpanData span = spans.awaitEnded("bpp.job", SPAN_JOB_ID, submitted.id().toString());
+        assertThat(span.hasEnded()).isTrue();
+        assertThat(span.getStatus().getStatusCode()).isEqualTo(StatusCode.ERROR);
+        assertThat(span.getStatus().getDescription()).isEmpty();
+        assertThat(span.getAttributes().asMap()).containsOnlyKeys(SPAN_JOB_ID, SPAN_JOB_TYPE, SPAN_ERROR_TYPE);
+        assertThat(span.getAttributes().get(SPAN_ERROR_TYPE)).isEqualTo("java.lang.IllegalStateException");
+        assertThat(span.getEvents()).as("the exception, with its message, is not recorded").isEmpty();
+        assertThat(span.toString()).doesNotContain("s3cr3t", "db.internal", "insert into");
+    }
+
+    @Test
+    void continuesTheTraceThatWasCurrentWhenTheJobWasSubmitted() {
+        Span request = openTelemetry.getTracer("test").spanBuilder("request").startSpan();
+        JobView submitted;
+        try (Scope _ = request.makeCurrent()) {
+            submitted = jobs.submit(JobType.LOAD, "alice", Map.of(), context -> Map.of());
+        } finally {
+            request.end();
+        }
+        awaiter.awaitTermination(submitted.id());
+
+        SpanData span = spans.awaitEnded("bpp.job", SPAN_JOB_ID, submitted.id().toString());
+        assertThat(span.getTraceId()).isEqualTo(request.getSpanContext().getTraceId());
+        assertThat(span.getParentSpanId()).isEqualTo(request.getSpanContext().getSpanId());
     }
 
     @Test
