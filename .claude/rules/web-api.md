@@ -13,7 +13,7 @@ paths:
 
 - 컨트롤러는 입력 검증, 서비스 호출, 응답 변환만 한다. 업무 규칙과 SQL을 넣지 않는다.
 - 메서드 이름은 계약의 `operationId`와 같게 한다.
-- 권한은 메서드에 `@PreAuthorize("hasAuthority('SCOPE_<scope>')")`로 적는다. scope는 계약의 `security`와 같아야 한다.
+- 권한은 메서드에 `@PreAuthorize("hasAuthority('SCOPE_<scope>')")`로 적는다. scope는 계약의 `security`와 같아야 한다. 요청 매핑 메서드마다 붙이고, 표현식에서 메서드 인자(`#id`)를 쓰지 않는다. 인자 변환 전에 평가되기 때문이다(`docs/01-architecture.md` 7절).
 - 예외를 컨트롤러에서 잡지 않는다. `platform`의 `@RestControllerAdvice`가 Problem Details로 바꾼다.
 
 ## 요청과 응답
