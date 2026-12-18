@@ -45,6 +45,6 @@ class ModularityTests {
 
         assertThat(integration.getDirectDependencies(MODULES).uniqueModules().map(m -> m.getIdentifier().toString()))
                 .isSubsetOf("shared", "platform", "masterdata", "voyage", "deployment", "performance")
-                .contains("platform", "masterdata", "voyage", "performance");
+                .contains("platform", "masterdata", "voyage", "deployment", "performance");
     }
 }

@@ -114,6 +114,7 @@ stateDiagram-v2
 - **INV-P7** 확정하면 그 버전의 환율표를 `locked`로 바꾼다. 확정과 같은 트랜잭션이다.
 - **INV-P8** 복사는 원본의 상태와 무관하게 가능하다. 새 버전은 `DRAFT`이고 원본의 모든 수치와 배선 계획을 가진다. 환율표는 요청에서 지정하지 않으면 원본과 같다.
     - 복사본의 `fiscalYear`는 원본과 같아야 한다. 다르면 `400 validation-failed`(`pointer` `fiscalYear`)다. 원본 수치의 월을 옮기거나 버리지 않는다(INV-P2와 "모든 수치"를 함께 지키기 위해).
+    - 배선 계획의 복사(M6): `planning`은 `deployment`에 의존할 수 없고 애플리케이션 이벤트도 쓰지 않는다(`docs/01-architecture.md` 3절). 그래서 `planning`이 포트 `planning.PlanVersionCopyParticipant`를 공개하고 `deployment`가 구현한다. `planning`은 수치를 복사한 뒤 **같은 트랜잭션에서** 등록된 구현을 모두 부른다. 하나라도 실패하면 버전 생성 전체가 되돌려진다. 배선 계획은 줄마다 그대로(항차 수, 공급 선복, 출처) 복사하고 `updated_by`와 `updated_at`만 복사한 사람과 시각이다. `CAP_CEU`는 수치이므로 수치 복사에 이미 들어 있다. 복사한 배정의 선박이나 항로가 그 사이 비활성이 됐어도 그대로 복사한다.
 - 다른 버전의 `baseVersionId`로 쓰이는 `DRAFT` 버전은 삭제하지 않고 `400 validation-failed`(`pointer` `planVersionId`)로 거부한다. `plan_version.base_version_id` 외래 키에 삭제 규칙이 없고, 복사본이 확정돼 있으면 그 값을 지울 수도 없기 때문이다. 복사본을 먼저 지워야 한다.
 
 ### 수치 일괄 입력
@@ -287,6 +288,56 @@ public interface DeploymentOptimizer {
 5. 선박의 남은 일수와 항로의 남은 수요를 줄인다. 수요가 0이 되면 다음 항로로 간다.
 
 검증된 예시는 `docs/06-testing.md`에 있다.
+
+### 구현 결정 (M6)
+
+**배정 한 줄.** (버전, 월, 선박, 항로)는 유일하다. `voyages`는 0보다 크고 소수 2자리, 정수 4자리까지다(`numeric(6,2)`). 자리수를 넘으면 반올림하지 않고 거부한다. `capacityCeu = voyages × vessel.capacityCeu`이고 반올림이 없다(소수 2자리 × 정수). 출처는 `PUT`이 `MANUAL`, 최적화가 `OPTIMIZER`다.
+
+**배선 대상.** 활성 선박과, 활성이면서 `roundVoyageDays`가 있는 항로만 새로 배정할 수 있다. `PUT`은 그 밖의 선박과 항로를 `400`으로 거부하고, 최적화 문제에는 처음부터 넣지 않는다. 이미 저장된 배정은 선박이나 항로가 나중에 비활성이 돼도 그대로 둔다.
+
+**`PUT /plan-versions/{id}/deployment`.**
+
+- 검사 순서: 버전이 없으면 `404`, `CONFIRMED`면 `409 plan-version-not-draft`(INV-D2), 그다음 줄 검사(`400`, 사유를 모두 담는다). 하나라도 어기면 아무것도 바꾸지 않는다.
+- 요청에 나온 월의 배정을 **모두** 지우고 요청의 줄로 바꾼다. 요청에 없는 월은 그대로다.
+- `voyages`가 `0`인 줄은 저장하지 않는다. 그 월이 요청에 나왔다는 표시만 한다. 그래서 `{"period": "2027-04", …, "voyages": "0"}` 한 줄로 그 월의 배정을 모두 지울 수 있다(계약에 삭제 요청이 따로 없다). 음수는 거부한다.
+- 줄 검사와 `pointer`: 월이 버전의 회계연도 밖(`assignments[i].period`, INV-P2. 배정의 월이 곧 `CAP_CEU` 수치의 월이다), 모르는 선박·비활성 선박(`assignments[i].vesselImoNumber`), 모르는 항로·비활성 항로·`roundVoyageDays`가 없는 항로(`assignments[i].tradeCode`), 항차 수의 범위와 자리수(`assignments[i].voyages`), 같은 (월, 선박, 항로)가 다시 나옴(뒤에 나온 줄의 `assignments[i]`). 모르는 값은 메시지에 되풀이하지 않는다.
+- INV-D1: (월, 선박)마다 `Σ voyages × roundVoyageDays`가 그 달의 일수를 넘으면 그 (월, 선박)의 줄마다 `assignments[i].voyages`에 `INV-D1: vessel 9000012 would sail 36.00 days in 2027-04, which has 30 days`를 담는다. 요청에 나온 월은 통째로 바뀌므로 요청의 줄만 보면 된다.
+
+**INV-D2와 확정의 경합.** 배선을 바꾸는 트랜잭션은 맨 앞에서 `planning`의 공개 API `PlanVersions.lockDraft`로 버전 행을 잠근다(`select ... for update`, 확정·삭제·수치 입력과 같은 잠금). 그래서 확정과 배선 저장은 차례로만 일어나고, 확정된 버전의 배선은 바뀌지 않는다. `deployment_assignment`에는 트리거가 없으므로 이 잠금이 유일한 방어선이다.
+
+**INV-D3 `CAP_CEU` 재작성.** 같은 트랜잭션에서 `PlanVersions.rewriteCapacity`를 부른다. 대상은 바꿔 쓴 월에서 **바꾸기 전이나 뒤에 배정이 있는** (월, 항로)이고, 값은 새 배정의 `Σ capacityCeu`다.
+
+- 배정이 모두 사라진 (월, 항로)는 `CAP_CEU`를 `0`으로 쓴다. 지우지 않는다. 빈 합은 0이라는 정의 그대로이고, 배선이 그 항로를 비웠다는 사실이 수치에 남는다(지우면 직접 입력한 값과 구분할 수 없는 "값 없음"이 된다). 그 결과 `UTILIZATION`은 `null`(INV-K1)이다.
+- 그 월에 배정이 한 번도 없던 (월, 항로)의 `CAP_CEU`는 건드리지 않는다. 배선 없이 직접 입력한 값이 남는다.
+- `CAP_CEU`를 쓰는 곳은 `planning` 안의 `PlanLineWriter` 하나뿐이다(INV-P1 트리거도 그대로 적용된다).
+
+**최적화 요청(`POST …/deployment/optimize`).**
+
+- 검사 순서: `404`, `409`(INV-D2), `periods` 검사(`400`: 1~12개, 회계연도 안, 같은 월이 다시 나오면 뒤의 `periods[i]`), 문제 입력의 환율 누락(`422 fx-rate-missing`). 모두 `202` 전에 요청 처리 안에서 확인한다.
+- 문제는 요청 처리 중에 읽기 전용 트랜잭션에서 만들고 작업에 넘긴다. 작업(`OPTIMIZE_DEPLOYMENT`, 파라미터 `planVersionId`, `periods`)은 최적화를 트랜잭션 밖에서 부른 뒤(HTTP 구현은 최대 120초), **트랜잭션 하나에서** `lockDraft`, 해 검증, 배정 바꿔 쓰기(`OPTIMIZER`), `CAP_CEU` 재작성을 한다. 그 사이에 버전이 확정되면 `409`와 같은 사유로 작업이 `FAILED`다.
+- 바꿔 쓰는 월은 **요청한 월 전부**다. 해에 줄이 없는 요청 월은 배정이 모두 사라진다. 빈 해도 유효하다.
+
+**문제 입력.**
+
+| 항목 | 정한 것 |
+| --- | --- |
+| 월 | 요청의 월, 오름차순. 일수는 그 달의 일수 |
+| 선박 | 활성 선박 전부, IMO 번호 순 |
+| 항로 | 활성이면서 `roundVoyageDays`가 있는 항로 전부, 코드 순 |
+| 수요 | (요청 월, 대상 항로)마다 계획 수치 `VOL_CEU`가 있으면 한 줄(값이 0이어도). `VOL_CEU` 줄이 없는 항로는 그 월의 수요가 없다 |
+| CEU당 공헌이익 | `REV_FREIGHT` 줄과 비용 분류 `VOYAGE` 줄을 버전의 환율표로 **줄마다** USD 소수 2자리 `HALF_UP` 환산해 더하고, `(수입 − 비용) ÷ VOL_CEU`를 소수 2자리 `HALF_UP`(단가 지표의 자리수)으로 만든다. 음수일 수 있다. `VOL_CEU`가 0이면 0 |
+
+- 환율은 수요가 있는 (월, 항로)의 `REV_FREIGHT`와 `VOYAGE` 비용 줄에만 필요하다. 없으면 `422 fx-rate-missing`이고 `errors`는 (월, 통화)마다 `No FX rate for EUR in 2027-04`, 월과 통화 순이다.
+- 수요가 하나도 없거나 대상 선박·항로가 없어도 거부하지 않는다. 기준 휴리스틱은 빈 해를 낸다.
+- 기준 휴리스틱은 다섯 단계 그대로다. 공헌이익이 음수인 항로도 정렬 순서대로 배정한다(규칙에 제외가 없다). 4단계의 내림은 두 비율을 각각 소수 2자리로 내림한 뒤 작은 값을 고르는 것과 같다.
+
+**해 검증(어떤 구현이 냈든).** 저장 전에 `PUT`과 같은 검사를 한다. 다른 점: 월은 요청한 월이어야 하고, 선박과 항로는 문제에 있던 것이어야 하며, `voyages`는 0보다 커야 한다(`0`을 받지 않는다). 하나라도 어기면 아무것도 저장하지 않고 작업이 `FAILED`이며 배선 계획과 `CAP_CEU`는 그대로다. 사유는 `Optimizer result rejected: ` 뒤에 `pointer: message`를 `; `로 이은 것이다(`pointer`는 해의 `assignments[i]…`, 20개까지, `docs/01-architecture.md` 5절과 같은 방식). 예: `Optimizer result rejected: assignments[2].voyages: INV-D1: vessel 9000012 would sail 36.00 days in 2027-04, which has 30 days`. 해가 보낸 모르는 값은 되풀이하지 않는다.
+
+**목적 함수 값.** 저장한 배정으로 `deployment`가 다시 계산한다. (월, 항로)마다 `공헌이익 × min(수요, Σ voyages × capacityCeu)`를 USD 소수 2자리 `HALF_UP`으로 만든 뒤 합한다. 엔진이 보낸 값은 쓰지 않는다(로그에만 남긴다). 쓰임은 작업 결과뿐이다.
+
+**작업 결과.** `{"planVersionId": 1, "periods": ["2027-04"], "assignments": 3, "objective": "5700000.00"}`. `assignments`는 저장한 줄 수다.
+
+**`GET /plan-versions/{id}/deployment`.** 버전이 없으면 `404`. 월, 선박 IMO 번호, 항로 코드 순이다. `voyages`와 `capacityCeu`는 소수 2자리다. `period`를 주면 그 월만이다. 버전의 상태는 보지 않는다.
 
 ## 8. 월 마감 (`performance`)
 

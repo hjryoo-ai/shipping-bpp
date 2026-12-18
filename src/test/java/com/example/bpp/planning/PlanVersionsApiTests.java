@@ -282,6 +282,58 @@ class PlanVersionsApiTests {
                 "2027-01 KR-EU COST_PORT 400000.0000 EUR");
     }
 
+    @Test
+    @DisplayName("INV-P1 lockDraft는 DRAFT 버전만 잠그고 확정된 버전과 없는 버전은 거부한다")
+    void locksOnlyADraft() {
+        confirmableLines();
+
+        assertThat(transactions.execute(_ -> planVersions.lockDraft(version)).isDraft()).isTrue();
+        data.confirm(version);
+        assertThatThrownBy(() -> transactions.execute(_ -> planVersions.lockDraft(version)))
+                .isInstanceOf(PlanVersionNotDraftException.class);
+        assertThatThrownBy(() -> transactions.execute(_ -> planVersions.lockDraft(version + 99)))
+                .isInstanceOf(NotFoundException.class);
+    }
+
+    @Test
+    void rewritesCapacityLinesAndKeepsTheOthers() {
+        confirmableLines();
+        long krEu = trades.findByCode("KR-EU").orElseThrow().id();
+        long krNa = trades.findByCode("KR-NA").orElseThrow().id();
+
+        planVersions.rewriteCapacity(version, List.of(
+                new PlanCapacity(Period.of(2027, 1), krEu, new BigDecimal("9000.00")),
+                new PlanCapacity(Period.of(2027, 2), krNa, BigDecimal.ZERO)), "planner");
+
+        assertThat(data.storedLines(version)).containsExactly(
+                "2027-01 KR-EU VOL_CEU 12000.0000",
+                "2027-01 KR-EU CAP_CEU 9000.0000",
+                "2027-01 KR-EU COST_PORT 400000.0000 EUR",
+                "2027-02 KR-NA CAP_CEU 0.0000");
+    }
+
+    @Test
+    void refusesCapacityThatTheCallerShouldHaveCheckedAndWritesNothing() {
+        confirmableLines();
+        long krEu = trades.findByCode("KR-EU").orElseThrow().id();
+        List<String> before = data.storedLines(version);
+
+        assertThatThrownBy(() -> planVersions.rewriteCapacity(version, List.of(
+                        new PlanCapacity(Period.of(2027, 1), krEu, BigDecimal.ONE),
+                        new PlanCapacity(Period.of(2028, 1), krEu, BigDecimal.ONE)), "planner"))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> planVersions.rewriteCapacity(version, List.of(
+                        new PlanCapacity(Period.of(2027, 1), krEu, new BigDecimal("-1"))), "planner"))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThat(data.storedLines(version)).isEqualTo(before);
+
+        data.confirm(version);
+        assertThatThrownBy(() -> planVersions.rewriteCapacity(version, List.of(
+                        new PlanCapacity(Period.of(2027, 1), krEu, BigDecimal.ONE)), "planner"))
+                .isInstanceOf(PlanVersionNotDraftException.class);
+        assertThat(data.storedLines(version)).isEqualTo(before);
+    }
+
     private void confirmableLines() {
         data.lines(version,
                 quantity("2027-01", "KR-EU", "VOL_CEU", "12000"),

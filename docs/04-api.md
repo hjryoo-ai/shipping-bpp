@@ -31,6 +31,7 @@
     - 환율 누락은 현재 수치로 계산하는 월의 줄만 본다(스냅샷에는 INV-C5로 환율 누락이 없다).
 - `POST /closings/{period}`와 `GET /closings/{period}`(M5): 검사 순서, 응답, 오류의 `errors`는 `docs/02-domain-model.md` 8절과 `docs/05-integration-batch.md` 5절. `period`가 `yyyy-MM`이 아니면 `400`(`pointer` `period`), 본문에 `planVersionId`가 없으면 `400`(`pointer` `planVersionId`)이다.
 - `PUT /voyages/{id}/estimate`(M4): 검사 순서와 입력 규칙은 `docs/02-domain-model.md` 6절. 항차가 없으면 `404`, `CANCELLED`면 `400`(`pointer` `voyageId`, INV-V2), 줄 오류의 `pointer`는 `lines[i]`, `lines[i].<필드>`, `bunker`, `bunker.tons`, `bunker.fuelGrade`다.
+- 배선(M6): `GET`·`PUT /plan-versions/{id}/deployment`와 `POST /plan-versions/{id}/deployment/optimize`의 검사 순서, `pointer`, 정렬, `CAP_CEU` 재작성, 작업 결과는 `docs/02-domain-model.md` 7절의 "구현 결정 (M6)". `PUT`은 `204`, 최적화는 `202`와 `OPTIMIZE_DEPLOYMENT` 작업이다. `PUT`에서 `voyages`가 `"0"`인 줄은 저장하지 않고 그 월을 비우는 데 쓴다. 최적화의 `periods` 오류 `pointer`는 `periods`(비었거나 12개 초과)와 `periods[i]`다.
 - `GET /voyages/{id}/result`(M4): 항차가 없으면 `404`, `planVersionId`가 없는 버전이면 `400`(`pointer` `planVersionId`), 환율이 없으면 `422 fx-rate-missing`(`errors`는 통화마다 하나, `No FX rate for JPY in 2027-01`). 금액은 USD 소수 2자리, `days`는 소수 2자리, `resultPerDay`와 `tcePerDay`는 소수 2자리, `utilization`은 소수 4자리다. 줄이 없는 쪽의 값은 `docs/02-domain-model.md` 6절.
 
 ## 2. 구현 규칙

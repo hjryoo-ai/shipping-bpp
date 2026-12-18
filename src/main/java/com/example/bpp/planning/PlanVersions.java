@@ -30,7 +30,8 @@ public interface PlanVersions {
 
     /**
      * Creates a {@code DRAFT} version. With {@code baseVersionId}, copies every line of the base version,
-     * whatever its status, and pins the base version's FX rate set unless another is given (INV-P8).
+     * whatever its status, then lets every {@link PlanVersionCopyParticipant} copy its data (the deployment
+     * plan) in the same transaction, and pins the base version's FX rate set unless another is given (INV-P8).
      *
      * @throws com.example.bpp.shared.ValidationFailedException with every violation: {@code code} (format,
      *     or a version with that code exists), {@code type}, {@code fiscalYear} (range, or not the base
@@ -71,6 +72,30 @@ public interface PlanVersions {
      *     quantity with more than 4 decimals or a value too large for {@code numeric(19,4)}
      */
     void putLines(long planVersionId, List<PlanLineInput> lines, String actor);
+
+    /**
+     * Locks a {@code DRAFT} version for the rest of the caller's read-write transaction
+     * ({@code select ... for update}, the same row lock that line changes, confirmation and deletion take).
+     * A module that keeps its own data per version calls this first, so that the version cannot be
+     * confirmed while that data changes (INV-D2).
+     *
+     * @return the version as locked
+     * @throws com.example.bpp.shared.NotFoundException when the version does not exist
+     * @throws com.example.bpp.shared.PlanVersionNotDraftException when it is {@code CONFIRMED} (INV-P1, INV-D2)
+     */
+    PlanVersionView lockDraft(long planVersionId);
+
+    /**
+     * Writes the {@code CAP_CEU} line of each given (month, trade), inserting or overwriting it; other lines
+     * are kept (INV-D3). Takes the version's row lock like {@link #lockDraft(long)}. The caller has checked
+     * the values: a month outside the fiscal year (INV-P2), an unknown trade, a negative value, a value that
+     * does not fit {@code numeric(19,4)} or a (month, trade) named twice is a programming error.
+     *
+     * @throws com.example.bpp.shared.NotFoundException when the version does not exist
+     * @throws com.example.bpp.shared.PlanVersionNotDraftException when it is {@code CONFIRMED}
+     * @throws IllegalArgumentException when a value breaks one of the rules above; nothing is written
+     */
+    void rewriteCapacity(long planVersionId, List<PlanCapacity> capacities, String actor);
 
     /**
      * Confirms a {@code DRAFT} version. In one transaction: locks its FX rate set (INV-P7), checks the

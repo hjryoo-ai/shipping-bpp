@@ -7,8 +7,10 @@ import com.example.bpp.masterdata.FxRateView;
 import com.example.bpp.masterdata.TradeView;
 import com.example.bpp.masterdata.Trades;
 import com.example.bpp.planning.NewPlanVersion;
+import com.example.bpp.planning.PlanCapacity;
 import com.example.bpp.planning.PlanLineInput;
 import com.example.bpp.planning.PlanLineView;
+import com.example.bpp.planning.PlanVersionCopyParticipant;
 import com.example.bpp.planning.PlanVersionStatus;
 import com.example.bpp.planning.PlanVersionView;
 import com.example.bpp.planning.PlanVersions;
@@ -36,6 +38,7 @@ import java.util.Set;
 import java.util.function.Function;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -57,10 +60,12 @@ class PlanVersionService implements PlanVersions {
     private final FxRateSets fxRateSets;
     private final AuditLog auditLog;
     private final BppProperties properties;
+    private final ObjectProvider<PlanVersionCopyParticipant> copyParticipants;
     private final Clock clock;
 
     PlanVersionService(PlanVersionRepository versions, PlanLineRepository lines, PlanLineWriter writer, Trades trades,
-            Accounts accounts, FxRateSets fxRateSets, AuditLog auditLog, BppProperties properties, Clock clock) {
+            Accounts accounts, FxRateSets fxRateSets, AuditLog auditLog, BppProperties properties,
+            ObjectProvider<PlanVersionCopyParticipant> copyParticipants, Clock clock) {
         this.versions = versions;
         this.lines = lines;
         this.writer = writer;
@@ -69,6 +74,7 @@ class PlanVersionService implements PlanVersions {
         this.fxRateSets = fxRateSets;
         this.auditLog = auditLog;
         this.properties = properties;
+        this.copyParticipants = copyParticipants;
         this.clock = clock;
     }
 
@@ -149,17 +155,19 @@ class PlanVersionService implements PlanVersions {
     }
 
     /**
-     * Everything a copy takes from its base version (INV-P8). The deployment plan joins here in M6
-     * through a port that the deployment module implements.
+     * Everything a copy takes from its base version (INV-P8): the lines, then the data of every
+     * {@link PlanVersionCopyParticipant} (the deployment plan), all in this transaction.
      */
     private void copyContents(PlanVersion base, PlanVersion copy, String actor) {
         writer.copy(base.getId(), copy.getId(), actor);
+        copyParticipants.orderedStream()
+                .forEach(participant -> participant.copyVersion(base.getId(), copy.getId(), actor));
     }
 
     @Override
     @Transactional
     public void delete(long planVersionId, String actor) {
-        PlanVersion version = lockDraft(planVersionId);
+        PlanVersion version = lockDraftVersion(planVersionId);
         List<String> copies = versions.findCodesByBaseVersionId(planVersionId);
         if (!copies.isEmpty()) {
             throw ValidationFailedException.at("planVersionId", "Plan version " + version.code()
@@ -200,7 +208,7 @@ class PlanVersionService implements PlanVersions {
     @Override
     @Transactional
     public void putLines(long planVersionId, List<PlanLineInput> input, String actor) {
-        PlanVersion version = lockDraft(planVersionId);
+        PlanVersion version = lockDraftVersion(planVersionId);
         Map<String, TradeView> tradesByCode = trades.list().stream()
                 .collect(Collectors.toMap(TradeView::code, Function.identity()));
         Map<String, AccountView> accountsByCode = accounts.list().stream()
@@ -212,8 +220,47 @@ class PlanVersionService implements PlanVersions {
 
     @Override
     @Transactional
+    public PlanVersionView lockDraft(long planVersionId) {
+        return lockDraftVersion(planVersionId).toView();
+    }
+
+    @Override
+    @Transactional
+    public void rewriteCapacity(long planVersionId, List<PlanCapacity> capacities, String actor) {
+        PlanVersion version = lockDraftVersion(planVersionId);
+        if (capacities.isEmpty()) {
+            return;
+        }
+        long capacityAccountId = accounts.findByCode(CAPACITY)
+                .orElseThrow(() -> new IllegalStateException("Account " + CAPACITY + " does not exist"))
+                .id();
+        Set<Long> tradeIds = trades.list().stream().map(TradeView::id).collect(Collectors.toSet());
+        Set<String> keys = new HashSet<>();
+        List<LineChange> changes = new ArrayList<>(capacities.size());
+        for (PlanCapacity capacity : capacities) {
+            String key = capacity.period() + "/" + capacity.tradeId();
+            if (capacity.period().year() != version.fiscalYear()) {
+                throw new IllegalArgumentException("CAP_CEU of " + key + " is outside fiscal year " + version.fiscalYear());
+            }
+            if (!tradeIds.contains(capacity.tradeId())) {
+                throw new IllegalArgumentException("CAP_CEU of " + key + " names an unknown trade");
+            }
+            if (capacity.capacityCeu().signum() < 0 || !Checks.fits(capacity.capacityCeu(), 19, 4)) {
+                throw new IllegalArgumentException("CAP_CEU of " + key + " must be zero or more and fit numeric(19,4)");
+            }
+            if (!keys.add(key)) {
+                throw new IllegalArgumentException("CAP_CEU of " + key + " is given twice");
+            }
+            changes.add(new LineChange.Put(capacity.period(), capacity.tradeId(), capacityAccountId,
+                    new LineValue.Quantity(capacity.capacityCeu())));
+        }
+        writer.apply(planVersionId, changes, actor);
+    }
+
+    @Override
+    @Transactional
     public PlanVersionView confirm(long planVersionId, String actor) {
-        PlanVersion version = lockDraft(planVersionId);
+        PlanVersion version = lockDraftVersion(planVersionId);
         // INV-P7 first: from here on no rate of the set can change, so the INV-P6 check below stays true.
         // A failed check rolls the lock back with everything else.
         fxRateSets.lock(version.fxRateSetId());
@@ -269,7 +316,7 @@ class PlanVersionService implements PlanVersions {
     }
 
     /** Loads the version with its row lock and refuses a confirmed one (INV-P1). */
-    private PlanVersion lockDraft(long planVersionId) {
+    private PlanVersion lockDraftVersion(long planVersionId) {
         PlanVersion version = versions.findByIdForUpdate(planVersionId).orElseThrow(() -> notFound(planVersionId));
         if (!version.isDraft()) {
             throw new PlanVersionNotDraftException("Plan version " + version.code()

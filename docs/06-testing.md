@@ -43,6 +43,7 @@
 - 실패 주입: 테스트가 SQL로 삽입을 거부하는 트리거를 만들고 `finally`에서 반드시 지운다(`MonthEndCloseJobTests`). 테스트마다 비우는 것은 데이터뿐이라 스키마 객체를 남기면 다른 테스트가 깨진다.
 - 경합: 테스트가 자기 연결에서 잠금을 잡거나 커밋하지 않은 줄을 넣고, `pg_stat_activity`에서 애플리케이션의 문장이 잠금을 기다리는 것을 확인한 뒤 놓는다. 잠금은 `finally`에서 되돌린다.
 - `202`를 받은 테스트는 작업이 끝날 때까지 기다린다(`JobAwaiter`). 도는 작업이 다음 테스트의 `TRUNCATE`와 교착할 수 있다.
+- 최적화 구현의 대체(M6): 테스트 컨텍스트의 최적화 모드는 `greedy` 하나다. 다른 해를 내는 구현이 필요한 테스트는 빈을 바꾸지 않고, `deployment`의 내부 진입점(`DeploymentService`의 패키지 전용 `startOptimization(…, DeploymentOptimizer)`)에 구현을 인자로 넘긴다. HTTP 구현은 `MockRestServiceServer`에 묶어 만든다(`integration.internal.adapter.TestHttpDeploymentOptimizers`).
 
 ## 3. 골든 데이터
 

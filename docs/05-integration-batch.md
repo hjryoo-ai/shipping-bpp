@@ -450,3 +450,10 @@ Content-Type: application/json
 - 응답을 저장하기 전에 INV-D1을 검증한다. 어기면 저장하지 않고 작업을 `FAILED`로 끝낸다. 외부 계산 결과를 믿지 않는다.
 - 호출 실패와 INV-D1 위반의 작업 실패 사유는 `docs/01-architecture.md` 5절 "작업의 실패 사유"를 따른다. 사유는 상태 코드나 예외 종류, 어긴 규칙만으로 만들고 기준 주소와 응답 본문을 넣지 않는다. 4xx와 5xx 응답의 처리는 3절 HTTP 모드와 같다(응답 본문을 예외 메시지에 담지 않는다).
 - `bpp.deployment.optimizer.mode=greedy`(기본값)면 외부 호출 없이 `GreedyDeploymentOptimizer`를 쓴다.
+
+### 구현 결정 (M6)
+
+- 클라이언트는 `@HttpExchange` 인터페이스(`OptimizerHttpApi`, `POST /deployment/solve`)로 선언하고 `RestClient` 위에서 만든다. 연결 제한 시간은 원천 HTTP 모드와 같은 2초, 읽기 제한 시간은 120초다. 4xx, 5xx, 입출력 오류(제한 시간 초과 포함) 모두 다시 시도하지 않는다.
+- 요청 본문의 숫자 표기는 위 예시 그대로다. `days`, `capacityCeu`, `roundVoyageDays`는 JSON 정수, `volumeCeu`와 `marginPerCeu`는 문자열이다. `volumeCeu`는 저장 값에서 뒤의 0을 뗀 것(`"9000"`, `"12000.25"`), `marginPerCeu`는 소수 2자리(`"500.00"`)다. 배열의 순서는 문제의 순서(월 순, IMO 번호 순, 항로 코드 순, 수요는 월과 항로 코드 순)다.
+- 응답의 형식: 객체이고 `assignments` 배열과 `objective`(소수 문자열)가 있다. 배열의 항목은 객체이고 `period`(`yyyy-MM` 문자열), `vesselImoNumber`, `tradeCode`(문자열), `voyages`(소수 문자열, `^-?\d+(\.\d+)?$`)가 있다. 형식이 아니면 어댑터가 예외를 던진다. 형식만 보고, 업무 규칙(모르는 선박, 요청하지 않은 월, 0 이하의 항차 수, 자리수, INV-D1)은 `deployment`가 저장 전에 검증한다(`docs/02-domain-model.md` 7절). 어댑터를 바꿔도 검증이 빠지지 않게 하려는 것이다.
+- 실패 사유(작업의 `errorMessage`): 호출 실패는 `Optimizer call failed after 1 attempt(s): ` 뒤에 상태 코드(`503 Service Unavailable`) 또는 예외 종류(`I/O error (HttpTimeoutException)`). 형식 오류는 `Optimizer response is not in the agreed shape: ` 뒤에 어긋난 위치(`assignments[2].voyages is not a decimal string`). 기준 주소, 응답 본문, 응답의 값, 하위 예외의 메시지는 넣지 않는다. 4xx와 5xx는 어댑터의 상태 처리기가 본문 없는 예외(`503 Service Unavailable on POST /deployment/solve`)로 바꾼다.

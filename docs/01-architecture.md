@@ -93,6 +93,8 @@ flowchart BT
 
 - 업무 모듈은 `integration`을 모른다. 외부 호출이 필요하면 업무 모듈이 포트 인터페이스를 공개하고 `integration`이 구현한다. 예: `deployment.DeploymentOptimizer`.
     - 업무 모듈이 `integration`의 상태를 알아야 할 때도 같다. 월 마감의 INV-C4(진행 중이거나 대사에 실패한 적재 배치)는 `performance.CloseBlockingLoads`를 `integration`이 구현한다(`docs/05-integration-batch.md` 5절).
+    - 업무 모듈 사이에서도 아래 모듈이 위 모듈의 일을 불러야 하면 같은 방식이다. 계획 버전 복사(INV-P8)는 배선 계획도 복사해야 하지만 `planning`은 `deployment`에 의존할 수 없다. 그래서 `planning`이 `planning.PlanVersionCopyParticipant`를 공개하고 `deployment`가 구현하며, `planning`은 복사와 같은 트랜잭션에서 등록된 구현을 모두 부른다(`docs/02-domain-model.md` 3절).
+    - 포트의 구현이 설정으로 갈리면 한 컨텍스트에 구현 빈이 하나만 있게 한다. `deployment.DeploymentOptimizer`는 `bpp.deployment.optimizer.mode`가 `greedy`(기본값)면 `deployment`의 `GreedyDeploymentOptimizer`, `http`면 `integration`의 `HttpDeploymentOptimizer`만 빈으로 만든다(`@ConditionalOnProperty`).
 - 순환 의존은 없다. `ModularityTests`가 `ApplicationModules.of(BppApplication.class).verify()`로 검증한다.
 - 모듈 간 통신은 공개 API의 직접 호출만 쓴다. 애플리케이션 이벤트는 쓰지 않는다. 필요해지면 ADR을 먼저 쓴다.
 
@@ -159,6 +161,7 @@ com.example.bpp
 - `UserVisibleMessage`는 `platform`의 공개 인터페이스다. 예외 클래스가 구현하면 "이 메시지는 사용자에게 보여도 된다"는 표시가 된다. 메서드는 `Throwable`이 이미 가진 `getMessage()` 하나뿐이라 구현할 것이 없다. 공개 패키지에는 클래스를 둘 수 없으므로(4절) 각 모듈이 자기 `internal` 아래에 예외 클래스를 두고 구현한다.
 - 표시한 예외의 메시지는 그 모듈이 직접 조립한다. 넣지 않는 것: URL과 호스트, 계정 정보, 커서와 토큰, 파일 경로, SQL, 원본 레코드와 응답 본문, **다른 예외의 메시지**(`e.getMessage()`를 이어 붙이지 않는다). 하위 예외는 `cause`로만 연결한다. 하위 예외를 사유에 반영해야 하면 그 예외에 `describe`를 다시 적용한다.
 - M5, M6의 작업도 이 방법을 쓴다. 업무 규칙 위반(예: 마감 선행 조건)은 `DomainException`을 그대로 던진다. 그 밖에 사용자에게 알릴 실패(예: 최적화 엔진이 응답하지 않음, 응답이 INV-D1을 어김)는 모듈 안의 예외 클래스가 `UserVisibleMessage`를 구현하고, 메시지를 위 규칙대로 만든다(`Optimizer call failed after 1 attempt(s): 503 Service Unavailable`).
+    - M6: 최적화 작업은 최적화 구현이 던진 예외를 감싸지 않고 그대로 던진다. 호출 실패와 응답 형식 오류는 `integration`의 예외(`UserVisibleMessage`)가, 해 검증 실패는 `deployment`의 예외(`Optimizer result rejected: …`, `docs/02-domain-model.md` 7절)가 사유를 만든다.
 - 재시작 정리의 사유 `interrupted by restart`는 이 절의 규칙과 별개로 고정 문구다.
 
 ## 6. 트랜잭션
