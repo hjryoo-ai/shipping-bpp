@@ -10,8 +10,8 @@ import java.time.LocalDate;
 import org.springframework.jdbc.core.simple.JdbcClient;
 
 /**
- * Test data for voyages. Vessels and trades go through the masterdata API; ports have no API and are
- * inserted with SQL, as in operation ({@code docs/05-integration-batch.md} section 4).
+ * Test data for voyages. Vessels and trades go through the masterdata API; ports are inserted with SQL
+ * to keep this class free of the {@code Ports} bean ({@code POST /ports} is covered by its own tests).
  */
 public final class VoyageTestData {
 

@@ -8,6 +8,8 @@ import static com.example.bpp.voyage.VoyageTestData.deletion;
 import static com.example.bpp.voyage.VoyageTestData.record;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.example.bpp.masterdata.Trades;
 import com.example.bpp.masterdata.Vessels;
@@ -17,13 +19,16 @@ import com.example.bpp.shared.IngestOutcome.Rejected;
 import com.example.bpp.shared.IngestOutcome.Skipped;
 import com.example.bpp.shared.RejectReason;
 import com.example.bpp.support.IntegrationTest;
+import com.example.bpp.support.TestJwts;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.transaction.support.TransactionTemplate;
 
 @IntegrationTest
@@ -46,6 +51,9 @@ class VoyageIngestionTests {
 
     @Autowired
     TransactionTemplate transactions;
+
+    @Autowired
+    MockMvc mvc;
 
     VoyageTestData data;
 
@@ -184,6 +192,24 @@ class VoyageIngestionTests {
     }
 
     @Test
+    void appliesAVoyageOnceItsPortsAreRegisteredThroughTheApi() throws Exception {
+        registerPort("NLRTM", "Sample West Harbor");
+        VoyageRecord record = new VoyageRecord("V-1", T1, false, "EU2701A", "9000001", "KR-EU", "NLRTM", "BEANR",
+                LocalDate.parse("2027-01-06"), LocalDate.parse("2027-02-05"), "PLANNED");
+
+        assertThat(ingestion.ingest(OPS, record)).isEqualTo(new Rejected(RejectReason.UNKNOWN_REFERENCE,
+                "unknown discharge port BEANR"));
+        assertThat(data.count()).isZero();
+
+        registerPort("BEANR", "Sample North Harbor");
+
+        assertThat(ingestion.ingest(OPS, record)).isEqualTo(new Applied(true));
+        VoyageView voyage = voyages.findByVoyageNo("EU2701A").orElseThrow();
+        assertThat(voyage.loadPort()).isEqualTo("NLRTM");
+        assertThat(voyage.dischargePort()).isEqualTo("BEANR");
+    }
+
+    @Test
     void leavesPortsEmptyWhenTheRecordHasNone() {
         assertThat(ingestion.ingest(OPS, VoyageTestData.record("V-1", "NA2701A", "KR-NA", "2027-01-10", "2027-01-30")))
                 .isEqualTo(new Applied(true));
@@ -273,6 +299,13 @@ class VoyageIngestionTests {
                         """)
                 .param("voyageNo", voyageNo)
                 .update();
+    }
+
+    private void registerPort(String unlocode, String name) throws Exception {
+        mvc.perform(post("/api/v1/ports").with(TestJwts.scopes("bpp.masterdata.write"))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"unlocode\":\"" + unlocode + "\",\"name\":\"" + name + "\"}"))
+                .andExpect(status().isCreated());
     }
 
     private static VoyageRecord withStatus(VoyageRecord r, String status) {

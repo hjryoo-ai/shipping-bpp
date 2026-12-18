@@ -140,6 +140,36 @@ class MasterdataApiTests {
         assertThat(ports.findByIds(List.of())).isEmpty();
     }
 
+    @Test
+    void createsPortsAndListsThemByUnlocode() {
+        PortView bremerhaven = ports.create(new NewPort("DEBRV", "Other Port"));
+        PortView pyeongtaek = ports.create(new NewPort("KRPTK", "Sample Port"));
+
+        assertThat(ports.list()).containsExactly(bremerhaven, pyeongtaek);
+        assertThat(ports.findByUnlocode("KRPTK")).contains(pyeongtaek);
+        assertThat(ports.findById(bremerhaven.id())).contains(bremerhaven);
+    }
+
+    @Test
+    void rejectsAnInvalidPortWithEveryViolation() {
+        assertThatThrownBy(() -> ports.create(new NewPort("kr1", " ")))
+                .isInstanceOfSatisfying(ValidationFailedException.class, e -> assertThat(e.errors())
+                        .extracting(Violation::pointer)
+                        .containsExactlyInAnyOrder("unlocode", "name"));
+        assertThat(ports.list()).isEmpty();
+    }
+
+    @Test
+    void reportsAPortCreatedConcurrentlyWithTheSameUnlocodeAsValidationFailed() throws Exception {
+        ValidationFailedException failure = raceOnUniqueKey(
+                "insert into port (unlocode, name) values ('KRPTK', 'First')",
+                () -> ports.create(new NewPort("KRPTK", "Second")));
+
+        assertThat(failure.errors()).containsExactly(
+                Violation.at("unlocode", "A port with UN/LOCODE KRPTK already exists"));
+        assertThat(jdbc.sql("select name from port").query(String.class).list()).containsExactly("First");
+    }
+
     // Accounts
 
     @Test

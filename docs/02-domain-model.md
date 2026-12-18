@@ -50,7 +50,7 @@ static String currencyOf(LineValue value) {
 | --- | --- | --- | --- |
 | `Vessel` | IMO 번호(숫자 7자리) | 선명, `capacityCeu`, `ownership`(`OWNED`, `CHARTERED`), `active` | `capacityCeu > 0` |
 | `Trade` | 코드(`^[A-Z0-9-]{2,20}$`) | 이름, 출발·도착 권역, `roundVoyageDays`, `active` | `roundVoyageDays`는 배선 계산에 필요. 없으면 그 항로는 배선 대상에서 제외 |
-| `Port` | UN/LOCODE(5자) | 이름 | |
+| `Port` | UN/LOCODE(`^[A-Z]{2}[A-Z0-9]{3}$`) | 이름 | `POST /ports`로 등록한다. 항차 적재는 항구를 만들지 않는다 |
 | `Account` | 코드 | 유형, 단위, 비용 분류, 정렬 순서 | 아래 10개가 고정. API로 바꾸지 않음 |
 | `FxRateSet` | 코드 | 설명, `locked`, 월별·통화별 `rateToUsd` | **INV-M1** `locked`인 환율표는 바꿀 수 없다 |
 | `FuelPrice` | (월, 연료 등급) | `priceUsdPerTon` | 등급은 `HFO`, `VLSFO`, `MGO`, `LNG` |
