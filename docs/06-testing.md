@@ -165,6 +165,12 @@
 - `explain (analyze, buffers)`로 `ix_actual_line_period`를 쓰는지 확인한다.
 - 소요 시간과 실행 계획 요약을 아래 표에 적는다.
 
+측정 방법(M4): `BPP_PERF=true ./gradlew test --tests "*VariancePerformanceTests"`. 환경 변수가 없으면 이 테스트는 건너뛴다(일상 빌드에 넣지 않는다). 테스트 컨테이너(`postgres:19`, 기본 설정)에 항로 20개, 2027년 12개월의 KRW·EUR 환율, 계획 2,400줄, 실적 200,000줄(월 × 항로 × 계정마다 약 83줄, 금액 줄은 USD·KRW·EUR를 돌아가며)을 넣고 `analyze`한 뒤, 애플리케이션의 차이 조회 문장(`VarianceRepository`)을 한 번 데운 뒤 5번 실행해 중앙값을 잰다. 같은 문장의 `explain (analyze, buffers)`와 시간을 `build/reports/performance/variance.txt`에 쓴다.
+
 | 날짜 | 데이터 규모 | 조회 | 소요 시간 | 비고 |
 | --- | --- | --- | --- | --- |
-| | | | | |
+| 2026-12-18 | 실적 200,000줄(12개월 × 항로 20개 × 계정 10개), 계획 2,400줄 | 12개월, 전체 항로(결과 2,400줄) | 중앙값 59 ms(최소 57 ms). `explain analyze` 실행 75 ms | 조회 범위가 표 전체라 `actual_line`은 `Seq Scan`(3,212 블록, 모두 shared hit) 뒤 `HashAggregate`, 계획과 `Hash Full Join`. `ix_actual_line_period`는 쓰지 않는다. 모든 줄을 읽어야 하므로 플래너의 선택이 맞다 |
+| 2026-12-18 | 같음 | 1개월, 전체 항로(결과 200줄) | 중앙값 6 ms. `explain analyze` 실행 7 ms | `ix_actual_line_period`의 `Bitmap Index Scan`(16,667줄) → `Bitmap Heap Scan`. 계획은 `uq_plan_line`의 `Bitmap Index Scan` |
+| 2026-12-18 | 같음 | 12개월, 항로 하나(결과 120줄) | 중앙값 3 ms | 실행 계획은 기록하지 않음 |
+
+측정 환경은 Apple M4 Pro, 메모리 64 GB, Docker의 `postgres:19`다. 인덱스를 더할 필요는 찾지 못했다. 범위가 표의 일부일 때는 `ix_actual_line_period`를 쓰고, 표 전체일 때는 순차 읽기가 더 싸다.

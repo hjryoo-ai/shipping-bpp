@@ -101,6 +101,12 @@ erDiagram
 
 기준 SQL과 다른 결과를 내는 구현은 버그다. 성능을 위해 고칠 수 있지만 `docs/06-testing.md`의 골든 값이 그대로 나와야 한다.
 
+구현(M4):
+
+- `performance.internal.persistence.VarianceRepository`는 기준 SQL에 두 가지만 더했다. 결과에 `trade_id`를 내고, 항로를 지정한 조회면 두 집계(`p`, `act`) 안에 `trade_id = :tradeId` 조건을 넣는다. 그 밖의 문장은 기준 SQL과 같다. `VarianceSqlTests`가 기준 파일을 그대로 실행한 결과와 비교한다.
+- 환율이 없는 줄이 있으면(`missing_fx > 0`) 같은 범위에서 환율이 없는 (월, 통화)를 따로 조회해 `422 fx-rate-missing`의 `errors`를 만든다.
+- 항차 채산의 합계(`VoyageResultRepository`)는 `voyage_estimate_line` 또는 `actual_line`(`voyage_id`로)을 `account`, `fx_rate`와 조인해 계정별로 더한다. 환산은 기준 SQL과 같이 줄마다 `round(value * rate_to_usd, 2)`다.
+
 ## 5. 매핑
 
 | DB | Java | 방법 |

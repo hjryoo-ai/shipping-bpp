@@ -38,6 +38,14 @@ public class VoyageRepository {
                 .optional();
     }
 
+    /** The voyage with a row lock until the transaction ends, so its status and estimate change one writer at a time. */
+    public Optional<VoyageRow> findByIdForUpdate(long id) {
+        return jdbc.sql("select " + COLUMNS + " from voyage where id = :id for update")
+                .param("id", id)
+                .query(VoyageRepository::toRow)
+                .optional();
+    }
+
     public Optional<VoyageRow> findByVoyageNo(String voyageNo) {
         return jdbc.sql("select " + COLUMNS + " from voyage where voyage_no = :voyageNo")
                 .param("voyageNo", voyageNo)

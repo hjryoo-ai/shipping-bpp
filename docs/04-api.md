@@ -20,6 +20,16 @@
 - 계획 수치(`Line`)의 금액은 원래 통화 그대로 소수 2자리로 낸다. 통화의 기본 소수 자리가 2보다 크면 그 자리수로 낸다. 수량은 소수 2자리다.
 - `GET /plan-versions/{id}/lines`의 `tradeCode`가 없는 항로면 빈 배열이다(필터이므로 `400`이 아니다).
 - `GET /voyages`는 출항일 최신순, 같으면 `id` 내림차순이다. `departureFrom`과 `departureTo`는 양 끝을 포함한다. `tradeCode`가 없는 항로이거나 `departureFrom`이 `departureTo`보다 늦으면 빈 페이지(`totalItems` 0)다. `page`가 0 미만, `size`가 1~200 밖이면 `400`(`pointer`는 그 파라미터)이다. 마지막 페이지 뒤의 `page`는 `items`가 빈 페이지다.
+- `GET /performance/variance`와 `GET /performance/kpis`(M4):
+    - `planVersionId`가 없는 버전이면 `400`(`pointer` `planVersionId`). `to`가 `from`보다 앞이거나 `from`보다 12개월 넘게 뒤면(`2027-01`이면 `2028-01`까지 받는다. 계약의 `ToPeriod` 설명 그대로) `400`(`pointer` `to`). 둘 다 어기면 둘 다 담는다. 파라미터가 빠지거나 형식이 틀려도 `400`이고 `pointer`는 그 파라미터다.
+    - 계획 버전의 상태는 보지 않는다. `DRAFT` 버전과도 비교할 수 있다.
+    - `tradeCode`가 없는 항로면 빈 배열이다(필터이므로 `400`이 아니다). 줄이 없는 월은 결과에 없다.
+    - 차이 줄은 월, 항로 코드, 계정 정렬 순서다. 금액(USD)과 수량은 소수 2자리, `variancePct`는 소수 2자리이고 계획이 0이면 `null`이다. `variance`는 저장 자리수의 실적 − 계획을 소수 2자리로 반올림한 값이다.
+    - 지표 줄은 월 순, 월 안에서는 계약의 `kpiCode` 열거 순서(`UTILIZATION`, `NET_FREIGHT_PER_CEU`, `OPERATING_RESULT`, `RESULT_PER_DAY`, `TCE_PER_DAY`, `BUNKER_COST_PER_CEU`)다. `tradeCode`를 주면 그 항로의 지표(`tradeCode`가 그 코드), 빼면 전체 지표(`tradeCode`가 `null`)다. 비율 지표는 소수 4자리, 단가·일당 지표와 `OPERATING_RESULT`는 소수 2자리, 정의되지 않으면 `null`이다.
+    - 환율 누락(`422 fx-rate-missing`)은 조회한 범위(월과 `tradeCode`)의 줄만 본다. 다른 항로의 환율 누락은 항로를 지정한 조회를 막지 않는다. `errors`는 (월, 통화)마다 하나, 월과 통화 순이고 `pointer` 없이 `message`가 `No FX rate for EUR in 2027-01` 형식이다.
+    - 이 단계에서는 모든 월을 현재 수치로 계산한다. 마감된 월을 스냅샷에서 읽는 것은 M5다.
+- `PUT /voyages/{id}/estimate`(M4): 검사 순서와 입력 규칙은 `docs/02-domain-model.md` 6절. 항차가 없으면 `404`, `CANCELLED`면 `400`(`pointer` `voyageId`, INV-V2), 줄 오류의 `pointer`는 `lines[i]`, `lines[i].<필드>`, `bunker`, `bunker.tons`, `bunker.fuelGrade`다.
+- `GET /voyages/{id}/result`(M4): 항차가 없으면 `404`, `planVersionId`가 없는 버전이면 `400`(`pointer` `planVersionId`), 환율이 없으면 `422 fx-rate-missing`(`errors`는 통화마다 하나, `No FX rate for JPY in 2027-01`). 금액은 USD 소수 2자리, `days`는 소수 2자리, `resultPerDay`와 `tcePerDay`는 소수 2자리, `utilization`은 소수 4자리다. 줄이 없는 쪽의 값은 `docs/02-domain-model.md` 6절.
 
 ## 2. 구현 규칙
 

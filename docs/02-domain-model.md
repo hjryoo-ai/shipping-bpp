@@ -178,6 +178,14 @@ public enum RejectReason { PERIOD_CLOSED, UNKNOWN_REFERENCE, INVALID_CURRENCY, I
 
 검증된 예시 값은 `docs/06-testing.md`의 골든 데이터에 있다.
 
+구현 결정(M4):
+
+- 지표는 차이 조회의 줄(월, 항로, 계정)에서 계산한다. 계획 쪽은 `planValue`, 실적 쪽은 `actualValue`를 계정 합계로 쓴다. 그래서 한쪽에만 있는 계정은 다른 쪽에서 0이다.
+- 범위에 줄이 없는 계정은 0으로 본다. 분자가 0이면 지표는 0이고, 분모가 0이면 `null`이다(INV-K1). 예: `VOL_CEU`는 있고 `REV_FREIGHT`가 없으면 `NET_FREIGHT_PER_CEU`는 `0.00`. 계정이 하나도 없으면 비율 지표는 모두 `null`이고 `OPERATING_RESULT`는 `0.00`이다.
+- 수입 계정 합은 유형이 `REVENUE`인 계정(`REV_FREIGHT`, `REV_OTHER`)의 합, 비용 계정 합은 유형이 `COST`인 계정의 합이다. `NET_FREIGHT_PER_CEU`의 분자는 `REV_FREIGHT`만이다.
+- 나눗셈은 반올림 전의 값으로 한 번만 하고 지표의 자리수로 `HALF_UP` 반올림한다(`RESULT_PER_DAY`는 반올림하지 않은 영업 결과 ÷ 일수).
+- 월과 범위에 차이 줄이 하나도 없으면 그 월의 지표 줄은 없다(6개를 `null`로 채우지 않는다).
+
 ## 6. 항차와 채산 (`voyage`, `performance`)
 
 `voyage` 모듈이 항차와 예상 채산을, `performance` 모듈이 실적 채산과 결과 비교를 맡는다.
@@ -204,7 +212,15 @@ public record BunkerConsumption(BigDecimal tons, FuelGrade grade) implements Bun
 ```
 
 - **INV-V1** `BunkerConsumption`은 `tons × 출항 월의 연료 단가`로 `COST_BUNKER`(USD)를 계산해 저장한다. 그 월과 등급의 단가가 없으면 `400 validation-failed`.
-- **INV-V2** `CANCELLED` 항차에는 예상 채산을 입력할 수 없다.
+- **INV-V2** `CANCELLED` 항차에는 예상 채산을 입력할 수 없다. 응답은 `400 validation-failed`이고 `pointer`는 경로 변수 `voyageId`다(M4에서 정함). 8절 오류 코드 표 안에서 고른 것이며, 다른 버전의 원본인 계획 버전의 삭제 거부(`pointer` `planVersionId`)와 같은 방식이다.
+
+입력 규칙(M4에서 정함):
+
+- 요청은 항차의 예상 채산 전체를 바꾼다. 요청에 없는 계정의 값은 지운다. `lines`가 비고 `bunker`가 없으면 예상 채산이 모두 지워진다.
+- 검사 순서: 항차가 없으면 `404`, `CANCELLED`면 `400`(`voyageId`, INV-V2), 그다음 줄과 `bunker` 검사(`400`, 사유를 모두 담는다). 하나라도 어기면 아무것도 바꾸지 않는다.
+- 줄의 규칙은 계획 수치와 같다. 계정은 10개 중 하나이고 한 번만 나온다. 통화는 INV-P4. 값은 0 이상(INV-P5와 같다. 예상은 정정이 아니므로 음수를 받지 않는다). 수량은 소수 4자리·정수 15자리까지이고 넘으면 반올림하지 않고 거부한다. 금액은 `Money`가 통화의 소수 자리로 `HALF_UP` 정규화한 뒤 저장한다.
+- `COST_BUNKER`는 줄(`BunkerAmount`, 받은 통화 그대로 저장) 또는 `bunker`(`BunkerConsumption`) 하나로만 받는다. 둘 다 있으면 `pointer` `bunker`로 거부한다.
+- `bunker.tons`는 0 이상, 소수 4자리·정수 15자리까지. 단가는 출항일이 속한 월의 것이다. 단가가 없으면 `pointer` `bunker.fuelGrade`다. 계산한 금액은 USD 소수 2자리 `HALF_UP`이다.
 
 ### 채산 결과
 
@@ -222,6 +238,14 @@ public record BunkerConsumption(BigDecimal tons, FuelGrade grade) implements Bun
 - 예상(`ESTIMATE`)은 `voyage_estimate_line`에서, 실적(`ACTUAL`)은 그 항차에 연결된 `actual_line`에서 계산한다.
 - 환산은 요청의 계획 버전에 고정된 환율표와 출항 월의 환율을 쓴다.
 - 0으로 나누는 항목은 `null`이다(INV-K1).
+
+구현 결정(M4):
+
+- 실적 줄은 월과 무관하게 그 항차에 연결된 것을 모두 더하고, 모두 출항 월의 환율로 환산한다(줄마다 소수 2자리로 만든 뒤 합산). 환산할 줄 가운데 환율이 없는 통화가 있으면 `422 fx-rate-missing`이고 `errors`에 통화와 출항 월을 담는다(예상과 실적 양쪽을 모아 통화 순).
+- 줄이 없는 계정은 0이다. 예상이나 실적 줄이 하나도 없는 쪽은 금액이 모두 `0.00`, `days`는 날짜로 계산한 일수, `resultPerDay`와 `tcePerDay`는 `0.00`(일수가 0이면 `null`), `utilization`은 `0.0000`이다.
+- `days`는 `DAYS_VOYAGE` 줄이 있으면 그 합(실적은 여러 줄일 수 있다), 없으면 `arrivalDate − departureDate`의 일수다. API 출력은 수량과 같이 소수 2자리다. 일당 값은 반올림 전의 `days`로 나눈다.
+- `utilization`의 분모는 선박의 `capacityCeu`다. `CAP_CEU` 줄은 쓰지 않는다.
+- 취소된 항차도 결과를 조회할 수 있다.
 
 검증된 예시: 수입 3,000,000, 연료 900톤 × 600 = 540,000, 항비 80,000, 운하 250,000, 용선료 1,200,000, 30일이면 `result` 930,000, `resultPerDay` 31,000.00, `tcePerDay` 71,000.00이다.
 
