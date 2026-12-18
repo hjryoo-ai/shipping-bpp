@@ -16,7 +16,9 @@ import org.springframework.http.ResponseEntity;
  *       neither the row nor the run exists.
  *   <li>The body runs on a new virtual thread with the job id in the log MDC key {@code jobId}.
  *       The job is {@code RUNNING} while it runs, then {@code SUCCEEDED} with the returned result or
- *       {@code FAILED} with the exception message.
+ *       {@code FAILED} with {@link UserVisibleMessage#describe(Throwable)} of the exception: its message
+ *       only for a {@link com.example.bpp.shared.DomainException} or a {@link UserVisibleMessage},
+ *       otherwise a generic text naming the exception type. The stack trace goes to the log only.
  *   <li>Each run is timed as {@code bpp.job.duration} with tags {@code type} and {@code status}.
  *   <li>At startup, jobs left {@code RUNNING} become {@code FAILED} with
  *       {@code "interrupted by restart"}.

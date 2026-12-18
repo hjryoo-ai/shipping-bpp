@@ -147,6 +147,8 @@ GET {base-url}/feeds/{feed}?cursor={cursor}
 - 이 응답 형식은 이 프로젝트가 정한 것이다. 실제 원천의 API가 다르면 어댑터 안에서 이 형식으로 바꾼다.
 - 재시도는 Spring Framework 7의 `org.springframework.core.retry.RetryTemplate`으로 한다. `RetryPolicy`의 조건은 `HttpServerErrorException`(5xx)과 `ResourceAccessException`(입출력 오류, 제한 시간 초과 포함)이고, 대기는 `ExponentialBackOff`(처음 1초, 배수 2, 최대 재시도 3회)다. 대기 전략(`BackOff`)은 생성자로 받아 테스트가 실제로 기다리지 않게 바꿔 끼운다.
 - 재시도를 다 써도 실패하거나 4xx이거나 응답 본문이 이 형식이 아니면 `fetch`가 예외를 던진다. 배치는 만들어지지 않고 적재 작업이 `FAILED`가 된다(4절).
+- 이 예외의 메시지는 작업의 `errorMessage`로 나가므로(`docs/01-architecture.md` 5절 "작업의 실패 사유") 요청 경로(`GET /feeds/{feed}`), 시도 횟수, 그리고 HTTP 상태 코드(응답이 있었을 때, 예: `500 Internal Server Error`) 또는 예외 종류(입출력 오류일 때, 예: `I/O error (HttpTimeoutException)`)만으로 만든다. 예: `GET /feeds/ACTUALS failed after 4 attempt(s): 503 Service Unavailable`. 기준 주소, 커서 값, 응답 본문, 하위 예외의 메시지는 넣지 않는다. 하위 예외는 `cause`로 연결해 로그에서 본다.
+- 4xx와 5xx 응답은 어댑터의 상태 처리기가 `HttpClientErrorException`, `HttpServerErrorException`으로 바꾼다. 이 예외의 메시지는 상태 코드와 요청 경로뿐이고 응답 본문을 담지 않는다. Spring의 기본 처리기는 메시지에 요청 주소 전체와 응답 본문 전체를 넣으므로, 그대로 두면 스택 트레이스를 남길 때 응답 본문 전체가 로그에 실린다.
 - `{feed}`는 피드 이름 그대로다(`ACTUALS`). `cursor`가 `null`이면 쿼리 파라미터를 보내지 않는다.
 - `nextCursor`가 200자를 넘으면(`feed_cursor.cursor_value`) 형식 오류다.
 - `fetch` 한 번이 페이지 하나다. `records`가 비어 있으면 빈 결과로 보고 배치를 만들지 않는다(그 응답의 `nextCursor`도 저장하지 않는다).
@@ -193,6 +195,11 @@ sequenceDiagram
 
 **작업 결과.** 작업 본문은 끝까지 돌면 `SUCCEEDED`이고 `result`는 `{"loadBatchIds": [3, 4]}`(만든 배치 ID, 만든 순서. 처리할 것이 없었으면 빈 배열)다. `RECON_FAILED`는 업무상 결과이므로 작업은 `SUCCEEDED`이고, 배치의 상태는 `GET /integration/loads/{loadBatchId}`로 본다. 수신 실패(재시도 소진, 4xx, 형식 오류)와 배치 `FAILED`는 작업 `FAILED`이고 `errorMessage`에 배치 ID와 사유를 적는다(`Load batch 7 failed: 2 record(s) could not be applied`).
 
+- 사유에는 이 모듈이 직접 만든 문구만 넣는다(`docs/01-architecture.md` 5절 "작업의 실패 사유"). 적재 작업이 던지는 `LoadFailedException`과 HTTP 어댑터의 수신 예외는 `UserVisibleMessage`를 구현한다.
+- 수신 실패: `Fetching <source> <feed> failed: <사유>`. 사유는 어댑터의 예외가 `UserVisibleMessage`나 `DomainException`이면 그 메시지, 아니면 `unexpected error (<예외 종류>), see the server log`다(예: 파일 모드의 입출력 오류. 메시지에 파일 경로가 있다).
+- 배치 `FAILED`의 사유: 반영되지 못한 레코드가 남으면 `N record(s) could not be applied`, 잡이 실패하면 그 예외에 같은 규칙을 적용한 문구(`unexpected error (DataIntegrityViolationException), see the server log`), 잡이 시작되지 않았으면 `the job did not run`.
+- `complete`가 실패하면 `Load batch <id> ended <status> but the source could not be told: <사유>`이고 사유는 수신 실패와 같은 규칙이다.
+
 **Spring Batch 잡.** 배치 하나가 잡 실행 하나다. 잡 이름은 `loadJob`, 식별 파라미터는 `loadBatchId` 하나다(배치 ID는 유일하므로 같은 잡 인스턴스가 두 번 생기지 않는다). 잡은 실행마다 새 스텝 객체로 만들어 `JobOperator.start(Job, JobParameters)`로 작업 스레드에서 동기 실행한다. 스텝은 셋이다.
 
 1. `stage`(태스크릿): 받은 원본을 스테이징하고 배치를 `STAGED`로 바꾼다. 한 트랜잭션이다.
@@ -225,7 +232,7 @@ sequenceDiagram
 
 **반영 (INV-L4, INV-L5).** 반영 스텝은 배치가 `STAGED`일 때 그 배치의 `RECEIVED` 레코드만 `id` 오름차순으로, 직전에 읽은 `id`보다 큰 것을 청크 크기만큼씩 읽는다(키 기준 읽기. 처리하면서 상태가 바뀌므로 오프셋을 쓰지 않는다).
 
-- 레코드마다 `payload`를 애플리케이션의 `JsonMapper`로 업무 `record`로 바꾼다. 모르는 필드는 무시한다. 바꿀 수 없으면 `REJECTED` `INVALID_PAYLOAD`(상세는 어느 필드가 왜 안 읽혔는지)다.
+- 레코드마다 `payload`를 애플리케이션의 `JsonMapper`로 업무 `record`로 바꾼다. 모르는 필드는 무시한다. 바꿀 수 없으면 `REJECTED` `INVALID_PAYLOAD`(상세는 어느 필드가 왜 안 읽혔는지)다. 상세는 `<필드 경로>: <기대 형식>`(예: `value: must be a decimal number written as a JSON string`)으로 이 모듈이 만든 문구다. 상세는 `GET /integration/loads/{loadBatchId}`로 나가므로 Jackson 예외의 원문(받은 값, 자바 클래스 이름)을 넣지 않는다.
 - 바꾼 `record`를 반영 API에 넘기고 결과(`APPLIED`, `SKIPPED`, `REJECTED`와 사유·상세)를 `stg_record`에 남긴다. 청크가 끝날 때 배치의 건수(`appliedCount`, `skippedCount`, `rejectedCount`)를 더한다. 같은 트랜잭션이다. 스테이징에서 거부된 레코드는 `stage` 스텝이 `rejectedCount`에 넣는다. 그래서 `appliedCount + skippedCount + rejectedCount`는 스테이징된 레코드 수이고, 중복이 있으면 `receivedCount`보다 작다.
 - 반영 API가 예상 밖의 예외를 던지면(savepoint는 이미 되돌려졌다) 그 레코드는 `RECEIVED`로 남기고 로그에 `sourceKey`와 예외 종류만 남긴 뒤 다음 레코드를 계속한다. 반영 스텝이 끝났을 때 `RECEIVED`가 하나라도 남아 있으면 배치는 `FAILED`이고 커서를 저장하지 않는다. 다시 적재하면 같은 레코드를 새 배치로 받고, 이미 반영된 레코드는 `SKIPPED`가 된다(INV-L5).
 - 반영 스텝 자체가 실패하면(우리 쪽 SQL 오류 등) 그 청크는 되돌려지고 배치는 `FAILED`다.
@@ -407,4 +414,5 @@ Content-Type: application/json
 
 - 읽기 제한 시간 120초. 다시 시도하지 않는다.
 - 응답을 저장하기 전에 INV-D1을 검증한다. 어기면 저장하지 않고 작업을 `FAILED`로 끝낸다. 외부 계산 결과를 믿지 않는다.
+- 호출 실패와 INV-D1 위반의 작업 실패 사유는 `docs/01-architecture.md` 5절 "작업의 실패 사유"를 따른다. 사유는 상태 코드나 예외 종류, 어긴 규칙만으로 만들고 기준 주소와 응답 본문을 넣지 않는다. 4xx와 5xx 응답의 처리는 3절 HTTP 모드와 같다(응답 본문을 예외 메시지에 담지 않는다).
 - `bpp.deployment.optimizer.mode=greedy`(기본값)면 외부 호출 없이 `GreedyDeploymentOptimizer`를 쓴다.

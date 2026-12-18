@@ -5,6 +5,7 @@ import com.example.bpp.integration.internal.persistence.LoadBatchRepository;
 import com.example.bpp.integration.internal.persistence.StagedRecordRepository;
 import com.example.bpp.platform.AuditLog;
 import com.example.bpp.platform.JobContext;
+import com.example.bpp.platform.UserVisibleMessage;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.LinkedHashMap;
@@ -109,7 +110,8 @@ class LoadBatchCompletion {
         if (cause == null) {
             return execution == null ? "the job did not run" : "the job ended " + execution.getStatus();
         }
-        String message = cause.getMessage();
-        return cause.getClass().getSimpleName() + (message == null || message.isBlank() ? "" : ": " + message);
+        // The reason ends up in the job's errorMessage. The cause itself is logged with its stack trace by
+        // Spring Batch (a failed step) or by LoadRunner (a job that could not start).
+        return UserVisibleMessage.describe(cause);
     }
 }

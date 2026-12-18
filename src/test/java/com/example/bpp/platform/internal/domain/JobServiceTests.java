@@ -7,6 +7,10 @@ import com.example.bpp.platform.JobService;
 import com.example.bpp.platform.JobStatus;
 import com.example.bpp.platform.JobType;
 import com.example.bpp.platform.JobView;
+import com.example.bpp.platform.UserVisibleMessage;
+import com.example.bpp.shared.ClosePreconditionsFailedException;
+import com.example.bpp.shared.NotFoundException;
+import com.example.bpp.shared.Violation;
 import com.example.bpp.support.IntegrationTest;
 import com.example.bpp.support.JobAwaiter;
 import com.example.bpp.support.TestClock;
@@ -16,6 +20,7 @@ import java.math.BigDecimal;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
@@ -99,18 +104,22 @@ class JobServiceTests {
         assertThat(done.result()).isNull();
     }
 
+    /** docs/01-architecture.md section 5: the message of an unmarked exception is never stored. */
     @Test
-    void failsTheJobWithTheExceptionMessage() {
+    void failsTheJobWithAGenericTextForAnUnexpectedException() {
         JobView submitted = jobs.submit(JobType.OPTIMIZE_DEPLOYMENT, "alice", Map.of(), context -> {
-            throw new IllegalStateException("solver returned an infeasible plan");
+            throw new IllegalStateException(SECRET_LOOKING_MESSAGE);
         });
 
         JobView done = awaiter.awaitTermination(submitted.id());
 
         assertThat(done.status()).isEqualTo(JobStatus.FAILED);
-        assertThat(done.errorMessage()).isEqualTo("solver returned an infeasible plan");
+        assertThat(done.errorMessage()).isEqualTo("unexpected error (IllegalStateException), see the server log");
         assertThat(done.finishedAt()).isNotNull();
         assertThat(done.result()).isNull();
+        assertThat(storedErrorMessage(submitted.id()))
+                .isEqualTo(done.errorMessage())
+                .doesNotContain("s3cr3t", "db.internal", "insert into");
     }
 
     @Test
@@ -119,7 +128,44 @@ class JobServiceTests {
             throw new NullPointerException();
         }).id());
 
-        assertThat(done.errorMessage()).isEqualTo("java.lang.NullPointerException");
+        assertThat(done.errorMessage()).isEqualTo("unexpected error (NullPointerException), see the server log");
+    }
+
+    @Test
+    void failsTheJobWithTheMessageOfAnExceptionMarkedUserVisible() {
+        JobView done = awaiter.awaitTermination(jobs.submit(JobType.OPTIMIZE_DEPLOYMENT, "alice", Map.of(), context -> {
+            throw new VisibleFailure("Optimizer call failed after 1 attempt(s): 503 Service Unavailable",
+                    new IllegalStateException(SECRET_LOOKING_MESSAGE));
+        }).id());
+
+        assertThat(done.status()).isEqualTo(JobStatus.FAILED);
+        assertThat(done.errorMessage()).isEqualTo("Optimizer call failed after 1 attempt(s): 503 Service Unavailable");
+    }
+
+    @Test
+    void failsTheJobWithTheDetailAndErrorsOfADomainException() {
+        JobView notFound = awaiter.awaitTermination(jobs.submit(JobType.MONTH_END_CLOSE, "alice", Map.of(), context -> {
+            throw new NotFoundException("Plan version", 7);
+        }).id());
+        JobView preconditions = awaiter.awaitTermination(jobs.submit(JobType.MONTH_END_CLOSE, "alice", Map.of(), context -> {
+            throw new ClosePreconditionsFailedException(List.of(
+                    Violation.at("2027-01", "load batch 7 is still running"),
+                    Violation.of("no confirmed plan version")));
+        }).id());
+
+        assertThat(notFound.errorMessage()).isEqualTo("Plan version 7 not found");
+        assertThat(preconditions.errorMessage()).isEqualTo(
+                "close-preconditions-failed: 2027-01: load batch 7 is still running; no confirmed plan version");
+    }
+
+    /** The marker is looked for on the thrown exception only, not on its causes. */
+    @Test
+    void doesNotShowAMarkedExceptionWrappedInAnUnmarkedOne() {
+        JobView done = awaiter.awaitTermination(jobs.submit(JobType.LOAD, "alice", Map.of(), context -> {
+            throw new IllegalStateException(SECRET_LOOKING_MESSAGE, new VisibleFailure("visible", null));
+        }).id());
+
+        assertThat(done.errorMessage()).isEqualTo("unexpected error (IllegalStateException), see the server log");
     }
 
     @Test
@@ -221,6 +267,20 @@ class JobServiceTests {
     @Test
     void findsNothingForAnUnknownId() {
         assertThat(jobs.find(UUID.randomUUID())).isEmpty();
+    }
+
+    private String storedErrorMessage(UUID id) {
+        return jdbc.sql("select error_message from job where id = :id").param("id", id).query(String.class).single();
+    }
+
+    static final String SECRET_LOOKING_MESSAGE =
+            "insert into job values (1) failed at jdbc:postgresql://db.internal:5432/bpp?password=s3cr3t";
+
+    static final class VisibleFailure extends RuntimeException implements UserVisibleMessage {
+
+        VisibleFailure(String message, Throwable cause) {
+            super(message, cause);
+        }
     }
 
     private double count(String type, String status) {

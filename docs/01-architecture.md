@@ -107,6 +107,7 @@ com.example.bpp
 │   └── DomainException.java     sealed 계층, 오류 코드 보유
 ├── platform/
 │   ├── JobService.java          공개 API
+│   ├── UserVisibleMessage.java  작업 실패 사유로 보여도 되는 예외의 표시 (5절)
 │   ├── AuditLog.java            공개 API
 │   ├── Savepoints.java          공개 API. 반영 API의 레코드별 savepoint (6절)
 │   └── internal/                보안 설정, ProblemDetail 변환, 작업 실행기
@@ -140,6 +141,24 @@ com.example.bpp
 | `performance` | `CLOSING`인 `period_close` 줄 | 줄을 지워 그 달을 다시 연다 | `docs/05-integration-batch.md` 5절, `docs/02-domain-model.md` 8절 |
 
 `platform`의 정리는 M1(`RUNNING`)과 M3(`QUEUED` 추가)에서, `integration`의 정리는 M3에서 적재 배치와 함께, `performance`의 정리는 M5에서 월 마감과 함께 구현한다.
+
+### 작업의 실패 사유
+
+작업이 `FAILED`로 끝나면 사유를 `job.error_message`에 저장하고 `GET /jobs/{jobId}`가 `errorMessage`로 돌려준다. `bpp.read`만 있으면 누구나 보므로, **사용자에게 보여도 되게 만든 메시지만** 넣는다. 8절의 `500`(`detail`을 비우고 스택 트레이스는 로그에만)과 같은 원칙이다. 예상하지 못한 예외의 원문에는 SQL 문장, 요청 주소, 원천의 응답 본문 같은 내부 정보가 들어 있을 수 있다.
+
+작업 본문이 던진 예외 자체(맨 바깥 예외)만 보고 사유를 정한다. `cause`는 보지 않는다. 규칙은 `platform.UserVisibleMessage.describe(Throwable)` 한 곳에 있다.
+
+| 던진 예외 | `errorMessage` |
+| --- | --- |
+| `shared.DomainException` | `errors`가 없으면 `detail`. `errors`가 있으면 `detail`(없으면 `code`) 뒤에 `: `와 항목들을 `; `로 이어 붙인다. 항목은 `pointer: message`, `pointer`가 없으면 `message`다. 항목은 앞에서 20개까지 쓰고 나머지는 `; and N more`로 줄인다. 예: `close-preconditions-failed: 2027-01: load batch 7 is still running; KR-EU: no confirmed plan` |
+| `platform.UserVisibleMessage`를 구현한 예외 | 그 예외의 메시지. 비어 있으면 아래 줄과 같다 |
+| 그 밖의 모든 예외와 오류 | `unexpected error (<예외 클래스의 단순 이름>), see the server log`. 예: `unexpected error (DataIntegrityViolationException), see the server log` |
+
+- 어떤 경우든 작업 실행기가 작업 ID를 넣은 로그(`Job <type> <jobId> failed`)를 스택 트레이스 전체와 함께 `ERROR`로 남긴다. 원인은 로그에서 본다.
+- `UserVisibleMessage`는 `platform`의 공개 인터페이스다. 예외 클래스가 구현하면 "이 메시지는 사용자에게 보여도 된다"는 표시가 된다. 메서드는 `Throwable`이 이미 가진 `getMessage()` 하나뿐이라 구현할 것이 없다. 공개 패키지에는 클래스를 둘 수 없으므로(4절) 각 모듈이 자기 `internal` 아래에 예외 클래스를 두고 구현한다.
+- 표시한 예외의 메시지는 그 모듈이 직접 조립한다. 넣지 않는 것: URL과 호스트, 계정 정보, 커서와 토큰, 파일 경로, SQL, 원본 레코드와 응답 본문, **다른 예외의 메시지**(`e.getMessage()`를 이어 붙이지 않는다). 하위 예외는 `cause`로만 연결한다. 하위 예외를 사유에 반영해야 하면 그 예외에 `describe`를 다시 적용한다.
+- M5, M6의 작업도 이 방법을 쓴다. 업무 규칙 위반(예: 마감 선행 조건)은 `DomainException`을 그대로 던진다. 그 밖에 사용자에게 알릴 실패(예: 최적화 엔진이 응답하지 않음, 응답이 INV-D1을 어김)는 모듈 안의 예외 클래스가 `UserVisibleMessage`를 구현하고, 메시지를 위 규칙대로 만든다(`Optimizer call failed after 1 attempt(s): 503 Service Unavailable`).
+- 재시작 정리의 사유 `interrupted by restart`는 이 절의 규칙과 별개로 고정 문구다.
 
 ## 6. 트랜잭션
 
@@ -213,6 +232,8 @@ OAuth2 리소스 서버다. JWT의 `scope` 클레임으로 권한을 판단한�
 | `bpp.deployment.optimizer.base-url` | HTTP 모드의 기준 주소 | 없음 |
 
 `<source>`는 `ops`, `cargo`, `finance`, `crm`, `market` 중 하나다. 속성은 `@ConfigurationProperties(prefix = "bpp")`가 붙은 `record` 하나로 받고 `@Validated`로 검증한다.
+
+- `base-url`(원천과 최적화 엔진 모두)에 계정 정보(`user:password@`, `user@`)가 있으면 시작할 때 설정 검증이 거부한다. 비밀값은 설정 파일에 넣지 않는다는 규칙(`CLAUDE.md`)을 주소에도 적용하는 것이고, 주소가 예외 메시지와 로그에 실려 비밀값이 새는 길을 원천에서 막는다. 검증 오류에는 주소 값을 싣지 않는다. 원천이나 최적화 엔진이 인증을 요구하게 되면 환경 변수로 받는 별도 속성을 만든다.
 
 프로필:
 

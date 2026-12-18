@@ -371,7 +371,9 @@ class LoadInvariantTests {
         JobView job = load(SourceSystem.CARGO, Feed.ACTUALS);
 
         assertThat(job.status()).isEqualTo(JobStatus.FAILED);
-        assertThat(job.errorMessage()).startsWith("Load batch 1 failed: ");
+        // The database error (SQL and the value) stays in the log; docs/01-architecture.md section 5.
+        assertThat(job.errorMessage())
+                .isEqualTo("Load batch 1 failed: unexpected error (DataIntegrityViolationException), see the server log");
         assertThat(data.batchStatuses()).containsExactly("FAILED");
         assertThat(data.count("stg_record")).as("the staging transaction rolled back").isZero();
         assertThat(data.files("cargo", "actuals", "failed")).containsExactly("a.ctl.json", "a.jsonl");

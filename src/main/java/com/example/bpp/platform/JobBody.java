@@ -7,8 +7,10 @@ import java.util.Map;
  * job row is committed. Open your own transactions inside.
  *
  * <p>Return the job result (stored in {@code job.result} and shown as {@code Job.result}); return an
- * empty map for no result. Throwing any exception ends the job {@code FAILED} with the exception
- * message as {@code errorMessage}.
+ * empty map for no result. Throwing any exception ends the job {@code FAILED}. Its {@code errorMessage}
+ * is {@link UserVisibleMessage#describe(Throwable)}: the message of a
+ * {@link com.example.bpp.shared.DomainException} or of an exception marked {@link UserVisibleMessage},
+ * otherwise only the exception type. The stack trace goes to the server log with the job id.
  */
 @FunctionalInterface
 public interface JobBody {

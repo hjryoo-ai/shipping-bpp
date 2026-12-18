@@ -2,6 +2,7 @@ package com.example.bpp.integration.internal.adapter;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.catchThrowable;
 import static org.springframework.test.web.client.ExpectedCount.once;
 import static org.springframework.test.web.client.ExpectedCount.times;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.method;
@@ -16,6 +17,7 @@ import com.example.bpp.integration.internal.domain.Feed;
 import com.example.bpp.integration.internal.domain.FeedControl;
 import com.example.bpp.integration.internal.domain.FeedPage;
 import com.example.bpp.integration.internal.domain.SourceSystem;
+import com.example.bpp.platform.UserVisibleMessage;
 import com.sun.net.httpserver.HttpServer;
 import java.io.IOException;
 import java.math.BigDecimal;
@@ -48,6 +50,9 @@ class HttpSourceFeedClientTests {
             {"records":[{"sourceKey":"c-1","value":"5900"},{"sourceKey":"c-2","value":"1"}],
              "control":{"recordCount":2,"valueTotal":"5901"},"nextCursor":"abc"}
             """;
+
+    static final String CURSOR = "cur-7Hq2";
+    static final String BODY_MARKER = "BODY-MARKER-db.internal-password=s3cr3t";
 
     MockRestServiceServer server;
     RecordingBackOff backOff;
@@ -129,6 +134,67 @@ class HttpSourceFeedClientTests {
                 .hasCauseInstanceOf(HttpClientErrorException.class);
         server.verify();
         assertThat(backOff.waits).isEmpty();
+    }
+
+    /**
+     * docs/05-integration-batch.md section 3: the message (shown as the job's errorMessage) has the path,
+     * the attempts and the status only, and no message in the cause chain (logged with the stack trace)
+     * carries the response body.
+     */
+    @Test
+    void keepsTheBaseUrlTheCursorAndTheResponseBodyOutOfTheFailure() {
+        server.expect(times(4), requestTo(BASE + "/feeds/ACTUALS?cursor=" + CURSOR))
+                .andRespond(withServerError().body(BODY_MARKER).contentType(MediaType.TEXT_PLAIN));
+
+        Throwable failure = catchThrowable(() -> client.fetch(Feed.ACTUALS, CURSOR));
+
+        server.verify();
+        assertThat(failure).isInstanceOf(UserVisibleMessage.class)
+                .hasMessage("GET /feeds/ACTUALS failed after 4 attempt(s): 500 Internal Server Error")
+                .hasCauseInstanceOf(HttpServerErrorException.class);
+        assertNoLeak(failure);
+        assertThat(failure.getCause()).hasMessage("500 Internal Server Error on GET /feeds/ACTUALS");
+    }
+
+    @Test
+    void keepsTheResponseBodyOutOfA4xxFailure() {
+        server.expect(once(), requestTo(BASE + "/feeds/ACTUALS?cursor=" + CURSOR))
+                .andRespond(withStatus(HttpStatus.FORBIDDEN).body(BODY_MARKER).contentType(MediaType.APPLICATION_JSON));
+
+        Throwable failure = catchThrowable(() -> client.fetch(Feed.ACTUALS, CURSOR));
+
+        assertThat(failure).hasMessage("GET /feeds/ACTUALS failed after 1 attempt(s): 403 Forbidden")
+                .hasCauseInstanceOf(HttpClientErrorException.class);
+        assertNoLeak(failure);
+    }
+
+    @Test
+    void namesTheKindOfAnIoErrorButNotItsMessage() {
+        server.expect(times(4), requestTo(BASE + "/feeds/ACTUALS?cursor=" + CURSOR))
+                .andRespond(withException(new IOException("connection reset by " + BODY_MARKER)));
+
+        Throwable failure = catchThrowable(() -> client.fetch(Feed.ACTUALS, CURSOR));
+
+        assertThat(failure).hasMessage("GET /feeds/ACTUALS failed after 4 attempt(s): I/O error (IOException)")
+                .hasCauseInstanceOf(ResourceAccessException.class)
+                .message().doesNotContain(BODY_MARKER, "cargo.example.test", CURSOR);
+    }
+
+    @Test
+    void keepsTheCursorOutOfAShapeFailure() {
+        server.expect(once(), requestTo(BASE + "/feeds/ACTUALS?cursor=" + CURSOR))
+                .andRespond(withSuccess("<html>" + BODY_MARKER, MediaType.TEXT_HTML));
+
+        assertThatThrownBy(() -> client.fetch(Feed.ACTUALS, CURSOR))
+                .hasMessage("GET /feeds/ACTUALS returned a body that is not JSON");
+    }
+
+    /** Neither the failure nor any cause mentions the host, the cursor or the body. */
+    static void assertNoLeak(Throwable failure) {
+        for (Throwable t = failure; t != null; t = t.getCause()) {
+            assertThat(String.valueOf(t.getMessage())).as("message of %s", t.getClass().getSimpleName())
+                    .doesNotContain(BODY_MARKER, "cargo.example.test", CURSOR);
+        }
     }
 
     @Test

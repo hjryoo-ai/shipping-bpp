@@ -10,7 +10,8 @@ import java.util.UUID;
  * controllers return this record as the response body (see {@link JobService#accepted(JobView)}).
  *
  * @param result {@code null} until the job succeeds with a non-empty result
- * @param errorMessage {@code null} unless the job failed
+ * @param errorMessage {@code null} unless the job failed; then a text that may be shown to users
+ *     ({@link UserVisibleMessage#describe(Throwable)})
  */
 public record JobView(
         UUID id,

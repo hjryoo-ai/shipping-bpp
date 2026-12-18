@@ -73,8 +73,19 @@ class LoadBatchCompletionTests {
         BatchResult result = completion.complete(job, run(id, "next"), null, new IllegalStateException("boom"));
 
         assertThat(result.status()).isEqualTo(LoadStatus.FAILED);
-        assertThat(result.reason()).isEqualTo("IllegalStateException: boom");
+        // The reason becomes the job's errorMessage, so an unexpected exception's text stays in the log
+        // (docs/01-architecture.md section 5).
+        assertThat(result.reason()).isEqualTo("unexpected error (IllegalStateException), see the server log");
         assertThat(jdbc.sql("select count(*) from feed_cursor").query(Integer.class).single()).isZero();
+    }
+
+    @Test
+    void keepsTheMessageOfADomainFailureAsTheReason() {
+        long id = batches.insertReceiving(SourceSystem.CARGO, Feed.ACTUALS, null, clock.instant());
+
+        BatchResult result = completion.complete(job, run(id, null), null, new LoadFailedException("Load batch 3 failed: x"));
+
+        assertThat(result.reason()).isEqualTo("Load batch 3 failed: x");
     }
 
     @Test

@@ -15,6 +15,10 @@ import org.springframework.validation.annotation.Validated;
  * All {@code bpp.*} settings ({@code docs/01-architecture.md} section 9, and the per-source
  * {@code cron} of {@code docs/05-integration-batch.md} section 4). Validated at startup: a bad value
  * stops the application. Inject this record where a setting is needed.
+ *
+ * <p>A {@code base-url} with credentials ({@code user:password@host}) is refused: secrets come from
+ * environment variables only, and a URL ends up in exception messages and logs. The check is on a
+ * boolean method, so the validation error shows {@code false}, never the URL.
  */
 @ConfigurationProperties(prefix = "bpp")
 @Validated
@@ -57,6 +61,11 @@ public record BppProperties(
             return mode != SourceMode.HTTP || baseUrl != null;
         }
 
+        @AssertTrue(message = BASE_URL_WITHOUT_CREDENTIALS)
+        public boolean isBaseUrlWithoutCredentials() {
+            return hasNoCredentials(baseUrl);
+        }
+
         @AssertTrue(message = "cron must be a valid Spring cron expression")
         public boolean isCronValid() {
             return cron == null || CronExpression.isValidExpression(cron);
@@ -69,6 +78,22 @@ public record BppProperties(
         DISABLED
     }
 
+    /**
+     * {@code true} when {@code url} is absent or has no user information. The raw authority is checked as
+     * well, because {@link URI} leaves the user information unparsed when the host is not a valid
+     * server name.
+     */
+    static boolean hasNoCredentials(URI url) {
+        if (url == null) {
+            return true;
+        }
+        String authority = url.getRawAuthority();
+        return url.getRawUserInfo() == null && (authority == null || authority.indexOf('@') < 0);
+    }
+
+    static final String BASE_URL_WITHOUT_CREDENTIALS =
+            "base-url must not contain credentials (user:password@); pass secrets as environment variables";
+
     public record Deployment(@Valid @NotNull @DefaultValue Optimizer optimizer) {}
 
     /**
@@ -80,6 +105,11 @@ public record BppProperties(
         @AssertTrue(message = "base-url is required when mode is http")
         public boolean isBaseUrlPresentForHttpMode() {
             return mode != OptimizerMode.HTTP || baseUrl != null;
+        }
+
+        @AssertTrue(message = BASE_URL_WITHOUT_CREDENTIALS)
+        public boolean isBaseUrlWithoutCredentials() {
+            return hasNoCredentials(baseUrl);
         }
     }
 

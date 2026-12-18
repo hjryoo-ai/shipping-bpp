@@ -77,6 +77,27 @@ class BppPropertiesTests {
                 .run(context -> assertThat(context).getFailure().rootCause().hasMessageContaining("base-url is required"));
     }
 
+    /** docs/01-architecture.md section 9: secrets never sit in a base-url, and the error does not repeat it. */
+    @Test
+    void rejectsABaseUrlWithCredentials() {
+        for (String url : new String[] {
+                "https://bpp:s3cr3t@finance.example.test", "https://bpp@finance.example.test",
+                "https://bpp:s3cr3t@finance_host.example.test"}) {
+            runner.withPropertyValues("bpp.integration.sources.finance.mode=http",
+                            "bpp.integration.sources.finance.base-url=" + url)
+                    .run(context -> assertThat(context).getFailure().rootCause()
+                            .hasMessageContaining("base-url must not contain credentials")
+                            .message().doesNotContain("s3cr3t"));
+            runner.withPropertyValues("bpp.deployment.optimizer.mode=http", "bpp.deployment.optimizer.base-url=" + url)
+                    .run(context -> assertThat(context).getFailure().rootCause()
+                            .hasMessageContaining("base-url must not contain credentials")
+                            .message().doesNotContain("s3cr3t"));
+        }
+        // Checked even when the mode does not use the address yet.
+        runner.withPropertyValues("bpp.integration.sources.ops.base-url=https://bpp:s3cr3t@ops.example.test")
+                .run(context -> assertThat(context).hasFailed());
+    }
+
     @Test
     void rejectsAnInvalidCron() {
         runner.withPropertyValues("bpp.integration.sources.ops.cron=every night")

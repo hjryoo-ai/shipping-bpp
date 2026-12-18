@@ -3,6 +3,7 @@ package com.example.bpp.platform.internal.domain;
 import com.example.bpp.platform.JobBody;
 import com.example.bpp.platform.JobContext;
 import com.example.bpp.platform.JobStatus;
+import com.example.bpp.platform.UserVisibleMessage;
 import com.example.bpp.platform.internal.persistence.JobRecordRepository;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.Timer;
@@ -18,7 +19,11 @@ import org.slf4j.MDC;
 import org.springframework.beans.factory.DisposableBean;
 import org.springframework.stereotype.Component;
 
-/** Runs job bodies on virtual threads and records their outcome. */
+/**
+ * Runs job bodies on virtual threads and records their outcome. A failure is stored as
+ * {@link UserVisibleMessage#describe(Throwable)} and logged with its stack trace and the job id
+ * ({@code docs/01-architecture.md} section 5, "작업의 실패 사유").
+ */
 @Component
 class JobRunner implements DisposableBean {
 
@@ -72,18 +77,14 @@ class JobRunner implements DisposableBean {
             log.info("Job {} succeeded", context.type());
             return JobStatus.SUCCEEDED;
         } catch (Throwable e) {
-            log.error("Job {} failed", context.type(), e);
-            jobs.markFailed(context.jobId(), messageOf(e), clock.instant());
+            // The full cause goes to the log only; the job keeps a text that may be shown to users.
+            log.error("Job {} {} failed", context.type(), context.jobId(), e);
+            jobs.markFailed(context.jobId(), UserVisibleMessage.describe(e), clock.instant());
             if (e instanceof VirtualMachineError error) {
                 throw error;
             }
             return JobStatus.FAILED;
         }
-    }
-
-    private static String messageOf(Throwable e) {
-        String message = e.getMessage();
-        return message == null || message.isBlank() ? e.getClass().getName() : message;
     }
 
     @Override

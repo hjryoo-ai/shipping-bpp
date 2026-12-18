@@ -3,6 +3,7 @@ package com.example.bpp.integration.internal.domain;
 import com.example.bpp.integration.internal.persistence.FeedCursorRepository;
 import com.example.bpp.integration.internal.persistence.LoadBatchRepository;
 import com.example.bpp.platform.JobContext;
+import com.example.bpp.platform.UserVisibleMessage;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -94,7 +95,8 @@ class LoadRunner {
         try {
             return client.fetch(feed, cursor);
         } catch (RuntimeException e) {
-            throw new LoadFailedException("Fetching " + client.source() + " " + feed + " failed: " + e.getMessage(), e);
+            throw new LoadFailedException("Fetching " + client.source() + " " + feed + " failed: "
+                    + UserVisibleMessage.describe(e), e);
         }
     }
 
@@ -123,7 +125,7 @@ class LoadRunner {
                 client.complete(feed, page, result.status());
             } catch (RuntimeException e) {
                 throw new LoadFailedException("Load batch " + id + " ended " + result.status()
-                        + " but the source could not be told: " + e.getMessage(), e);
+                        + " but the source could not be told: " + UserVisibleMessage.describe(e), e);
             }
             return result;
         } finally {

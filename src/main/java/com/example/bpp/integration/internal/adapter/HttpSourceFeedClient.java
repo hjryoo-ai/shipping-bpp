@@ -6,6 +6,8 @@ import com.example.bpp.integration.internal.domain.FeedPage;
 import com.example.bpp.integration.internal.domain.LoadStatus;
 import com.example.bpp.integration.internal.domain.SourceFeedClient;
 import com.example.bpp.integration.internal.domain.SourceSystem;
+import com.example.bpp.platform.UserVisibleMessage;
+import java.io.IOException;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.time.Duration;
@@ -18,12 +20,18 @@ import java.util.Set;
 import org.springframework.core.retry.RetryException;
 import org.springframework.core.retry.RetryPolicy;
 import org.springframework.core.retry.RetryTemplate;
+import org.springframework.http.HttpRequest;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.HttpStatusCode;
+import org.springframework.http.client.ClientHttpResponse;
 import org.springframework.http.client.JdkClientHttpRequestFactory;
 import org.springframework.util.backoff.BackOff;
 import org.springframework.util.backoff.ExponentialBackOff;
+import org.springframework.web.client.HttpClientErrorException;
 import org.springframework.web.client.HttpServerErrorException;
 import org.springframework.web.client.ResourceAccessException;
 import org.springframework.web.client.RestClient;
+import org.springframework.web.client.RestClientResponseException;
 import org.springframework.web.client.support.RestClientAdapter;
 import org.springframework.web.service.invoker.HttpServiceProxyFactory;
 import tools.jackson.core.JacksonException;
@@ -52,6 +60,8 @@ public final class HttpSourceFeedClient implements SourceFeedClient {
 
     static final int MAX_RETRIES = 3;
     static final int MAX_CURSOR_LENGTH = 200;
+
+    private static final byte[] NO_BODY = new byte[0];
 
     private final SourceSystem source;
     private final FeedHttpApi api;
@@ -83,9 +93,38 @@ public final class HttpSourceFeedClient implements SourceFeedClient {
         return new HttpSourceFeedClient(source, api(restClient), json, backOff);
     }
 
+    /**
+     * The feed interface on {@code restClient}, with {@link #statusHandler} in front of the default one so
+     * that no exception message carries the response body.
+     */
     static FeedHttpApi api(RestClient restClient) {
-        return HttpServiceProxyFactory.builderFor(RestClientAdapter.create(restClient)).build()
+        RestClient bodyless = restClient.mutate()
+                .defaultStatusHandler(HttpStatusCode::isError, HttpSourceFeedClient::statusHandler)
+                .build();
+        return HttpServiceProxyFactory.builderFor(RestClientAdapter.create(bodyless)).build()
                 .createClient(FeedHttpApi.class);
+    }
+
+    /**
+     * Turns a 4xx or 5xx into {@link HttpClientErrorException} or {@link HttpServerErrorException} like the
+     * default handler, but with a message of the status and the request path only and without the body.
+     * The default message holds the whole URL and the whole response body, which would then be logged
+     * with every stack trace ({@code docs/05-integration-batch.md} section 3).
+     */
+    private static void statusHandler(HttpRequest request, ClientHttpResponse response) throws IOException {
+        HttpStatusCode status = response.getStatusCode();
+        String statusText = statusText(status);
+        String message = statusText + " on GET " + request.getURI().getRawPath();
+        if (status.is5xxServerError()) {
+            throw HttpServerErrorException.create(message, status, statusText, response.getHeaders(), NO_BODY, null);
+        }
+        throw HttpClientErrorException.create(message, status, statusText, response.getHeaders(), NO_BODY, null);
+    }
+
+    /** {@code "503 Service Unavailable"} from Spring's own table, never the reason phrase the server sent. */
+    static String statusText(HttpStatusCode status) {
+        HttpStatus known = HttpStatus.resolve(status.value());
+        return known == null ? String.valueOf(status.value()) : status.value() + " " + known.getReasonPhrase();
     }
 
     static JdkClientHttpRequestFactory requestFactory(Timeouts timeouts) {
@@ -125,18 +164,36 @@ public final class HttpSourceFeedClient implements SourceFeedClient {
         return true;
     }
 
+    /**
+     * @throws FeedFetchException with a message of the request path, the attempts and the status code or
+     *     the kind of I/O error only; never the base URL, the cursor or the response body
+     */
     @Override
     public Optional<FeedPage> fetch(Feed feed, String cursor) {
-        String origin = "GET /feeds/" + feed.name() + (cursor == null ? "" : "?cursor=" + cursor);
+        String request = "GET /feeds/" + feed.name();
         String body;
         try {
             body = retry.execute(() -> api.fetch(feed.name(), cursor));
         } catch (RetryException e) {
             Throwable last = e.getCause() == null ? e : e.getCause();
-            throw new FeedFetchException(origin + " failed after " + (e.getRetryCount() + 1) + " attempt(s): "
-                    + last.getMessage(), last);
+            throw new FeedFetchException(request + " failed after " + (e.getRetryCount() + 1) + " attempt(s): "
+                    + failureKind(last), last);
         }
-        return parse(body, origin);
+        // For logs only (FeedPage#origin); the cursor is kept out of every exception message.
+        String origin = request + (cursor == null ? "" : "?cursor=" + cursor);
+        return parse(body, request, origin);
+    }
+
+    /** The status of a response, or the kind of error when there was none; never an exception message. */
+    static String failureKind(Throwable failure) {
+        if (failure instanceof RestClientResponseException response) {
+            return statusText(response.getStatusCode());
+        }
+        if (failure instanceof ResourceAccessException io) {
+            Throwable cause = io.getCause() == null ? io : io.getCause();
+            return "I/O error (" + cause.getClass().getSimpleName() + ")";
+        }
+        return "error (" + failure.getClass().getSimpleName() + ")";
     }
 
     @Override
@@ -144,21 +201,21 @@ public final class HttpSourceFeedClient implements SourceFeedClient {
         // Nothing to acknowledge: the load saves the cursor of an applied batch (INV-L6).
     }
 
-    private Optional<FeedPage> parse(String body, String origin) {
+    private Optional<FeedPage> parse(String body, String request, String origin) {
         JsonNode root;
         try {
             root = json.readTree(body == null ? "" : body);
         } catch (JacksonException e) {
-            throw new FeedFetchException(origin + " returned a body that is not JSON", e);
+            throw new FeedFetchException(request + " returned a body that is not JSON", e);
         }
         if (root == null || !root.isObject() || root.get("records") == null || !root.get("records").isArray()) {
-            throw new FeedFetchException(origin + " returned a body without a records array");
+            throw new FeedFetchException(request + " returned a body without a records array");
         }
         JsonNode cursorNode = root.get("nextCursor");
         String nextCursor = null;
         if (cursorNode != null && !cursorNode.isNull()) {
             if (!cursorNode.isString() || cursorNode.stringValue().length() > MAX_CURSOR_LENGTH) {
-                throw new FeedFetchException(origin + " returned a nextCursor that is not a text of at most "
+                throw new FeedFetchException(request + " returned a nextCursor that is not a text of at most "
                         + MAX_CURSOR_LENGTH + " characters");
             }
             nextCursor = cursorNode.stringValue();
@@ -175,8 +232,11 @@ public final class HttpSourceFeedClient implements SourceFeedClient {
         return Optional.of(new FeedPage(raw, control, nextCursor, origin));
     }
 
-    /** The feed could not be read: retries exhausted, a 4xx, or a body not in the agreed shape. */
-    static final class FeedFetchException extends RuntimeException {
+    /**
+     * The feed could not be read: retries exhausted, a 4xx, or a body not in the agreed shape. The message
+     * is built here from harmless parts only, so it may be shown as the load job's {@code errorMessage}.
+     */
+    static final class FeedFetchException extends RuntimeException implements UserVisibleMessage {
 
         FeedFetchException(String message) {
             super(message);

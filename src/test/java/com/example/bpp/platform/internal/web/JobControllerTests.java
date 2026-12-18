@@ -11,12 +11,16 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.example.bpp.platform.JobService;
 import com.example.bpp.platform.JobType;
 import com.example.bpp.platform.JobView;
+import com.example.bpp.platform.UserVisibleMessage;
+import com.example.bpp.shared.ClosePreconditionsFailedException;
+import com.example.bpp.shared.Violation;
 import com.example.bpp.support.IntegrationTest;
 import com.example.bpp.support.JobAwaiter;
 import com.example.bpp.support.OpenApiContract;
 import com.example.bpp.support.ProblemMatchers;
 import com.example.bpp.support.TestJwts;
 import java.math.BigDecimal;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
@@ -76,20 +80,53 @@ class JobControllerTests {
         OpenApiContract.assertMatchesResponse(body, "getJob", 200);
     }
 
+    /** docs/01-architecture.md section 5: an unexpected exception's own text never reaches the API. */
     @Test
-    void returnsAFailedJobWithItsMessage() throws Exception {
+    void returnsAFailedJobWithAGenericMessageForAnUnexpectedException() throws Exception {
         JobView job = jobs.submit(JobType.MONTH_END_CLOSE, "alice", Map.of(), context -> {
-            throw new IllegalStateException("snapshot failed");
+            throw new IllegalStateException("snapshot failed: update period_close set status = 'CLOSED' "
+                    + "at jdbc:postgresql://db.internal:5432/bpp?user=bpp&password=s3cr3t");
         });
         awaiter.awaitTermination(job.id());
 
         String body = mvc.perform(get("/api/v1/jobs/{jobId}", job.id()).with(TestJwts.scopes("bpp.read")))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("FAILED"))
-                .andExpect(jsonPath("$.errorMessage").value("snapshot failed"))
+                .andExpect(jsonPath("$.errorMessage").value("unexpected error (IllegalStateException), see the server log"))
                 .andReturn().getResponse().getContentAsString();
 
+        assertThat(body).doesNotContain("snapshot failed", "period_close", "db.internal", "s3cr3t");
         OpenApiContract.assertMatches(body, "Job");
+    }
+
+    @Test
+    void returnsTheMessageOfAnExceptionMarkedUserVisibleAndOfADomainException() throws Exception {
+        JobView marked = jobs.submit(JobType.OPTIMIZE_DEPLOYMENT, "alice", Map.of(), context -> {
+            throw new VisibleFailure("Optimizer call failed after 1 attempt(s): 503 Service Unavailable");
+        });
+        JobView domain = jobs.submit(JobType.MONTH_END_CLOSE, "alice", Map.of(), context -> {
+            throw new ClosePreconditionsFailedException(List.of(Violation.at("2027-01", "load batch 7 is still running")));
+        });
+        awaiter.awaitTermination(marked.id());
+        awaiter.awaitTermination(domain.id());
+
+        String body = mvc.perform(get("/api/v1/jobs/{jobId}", marked.id()).with(TestJwts.scopes("bpp.read")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("FAILED"))
+                .andExpect(jsonPath("$.errorMessage").value("Optimizer call failed after 1 attempt(s): 503 Service Unavailable"))
+                .andReturn().getResponse().getContentAsString();
+        mvc.perform(get("/api/v1/jobs/{jobId}", domain.id()).with(TestJwts.scopes("bpp.read")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.errorMessage").value("close-preconditions-failed: 2027-01: load batch 7 is still running"));
+
+        OpenApiContract.assertMatches(body, "Job");
+    }
+
+    static final class VisibleFailure extends RuntimeException implements UserVisibleMessage {
+
+        VisibleFailure(String message) {
+            super(message);
+        }
     }
 
     @Test
