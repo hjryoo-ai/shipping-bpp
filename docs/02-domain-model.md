@@ -122,6 +122,8 @@ stateDiagram-v2
     - 복사본의 `fiscalYear`는 원본과 같아야 한다. 다르면 `400 validation-failed`(`pointer` `fiscalYear`)다. 원본 수치의 월을 옮기거나 버리지 않는다(INV-P2와 "모든 수치"를 함께 지키기 위해).
     - 배선 계획의 복사(M6): `planning`은 `deployment`에 의존할 수 없고 애플리케이션 이벤트도 쓰지 않는다(`docs/01-architecture.md` 3절). 그래서 `planning`이 포트 `planning.PlanVersionCopyParticipant`를 공개하고 `deployment`가 구현한다. `planning`은 수치를 복사한 뒤 **같은 트랜잭션에서** 등록된 구현을 모두 부른다. 하나라도 실패하면 버전 생성 전체가 되돌려진다. 배선 계획은 줄마다 그대로(항차 수, 공급 선복, 출처) 복사하고 `updated_by`와 `updated_at`만 복사한 사람과 시각이다. `CAP_CEU`는 수치이므로 수치 복사에 이미 들어 있다. 복사한 배정의 선박이나 항로가 그 사이 비활성이 됐어도 그대로 복사한다.
 - 다른 버전의 `baseVersionId`로 쓰이는 `DRAFT` 버전은 삭제하지 않고 `400 validation-failed`(`pointer` `planVersionId`)로 거부한다. `plan_version.base_version_id` 외래 키에 삭제 규칙이 없고, 복사본이 확정돼 있으면 그 값을 지울 수도 없기 때문이다. 복사본을 먼저 지워야 한다.
+- **동시 실행.** 수치 입력, 확정, 삭제, 배선 변경(`lockDraft`)은 버전 행을 `select ... for update`(Hibernate는 PostgreSQL에서 `for no key update`)로 잠그고 시작한다. 그래서 같은 버전에서는 차례로만 일어난다. 확정이 먼저 잠그면 기다리던 수치 입력은 확정된 버전을 보고 `409 plan-version-not-draft`이고, 수치 입력이 먼저 잠그면 기다리던 확정은 그 입력이 커밋된 뒤의 수치로 INV-P6을 판정한다.
+    - 복사는 원본 행을 `select ... for share`로 읽는다(2026-12-18 추가). 이 잠금은 위의 잠금과만 충돌하므로 같은 원본의 복사끼리는 막지 않는다. 삭제가 먼저 잠그면 복사는 기다렸다가 원본이 없어 `400`(`pointer` `baseVersionId`, "does not exist")이고, 복사가 먼저 잠그면 삭제는 기다렸다가 커밋된 복사본을 보고 위의 `400`(`pointer` `planVersionId`)이다. 이 잠금이 없을 때는 두 순서 모두 외래 키 위반으로 `500`이었다. 외래 키 검사가 원본 행에 거는 `for key share`는 삭제 쪽의 `for no key update`와 충돌하지 않아서, 삭제가 복사본을 보지 못한 채 원본을 지우거나 복사가 지워진 원본을 가리키게 되기 때문이다. 확인: `planning.PlanVersionConcurrencyTests`.
 
 ### 수치 일괄 입력
 

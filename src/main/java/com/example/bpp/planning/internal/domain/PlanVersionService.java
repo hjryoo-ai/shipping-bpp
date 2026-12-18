@@ -118,7 +118,9 @@ class PlanVersionService implements PlanVersions {
                 "description", "must be at most 200 characters");
         PlanVersion base = null;
         if (request.baseVersionId() != null) {
-            base = versions.findById(request.baseVersionId()).orElse(null);
+            // Share lock until commit: the base cannot be deleted under the copy, and a deletion that
+            // committed first leaves no row to read (docs/02-domain-model.md section 3).
+            base = versions.findByIdForShare(request.baseVersionId()).orElse(null);
             if (base == null) {
                 checks.add("baseVersionId", "Plan version " + request.baseVersionId() + " does not exist");
             } else if (request.fiscalYear() != null && base.fiscalYear() != request.fiscalYear()) {

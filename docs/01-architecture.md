@@ -188,7 +188,7 @@ OAuth2 리소스 서버다. JWT의 `scope` 클레임으로 권한을 판단한�
 | `bpp.integration` | 적재 실행 |
 
 - 사용자 식별자는 JWT의 `sub`다. `created_by`, `updated_by`, `actor`에 이 값을 쓴다.
-- 운영 프로필은 발급자 주소(`spring.security.oauth2.resourceserver.jwt.issuer-uri`)를 환경 변수(`SPRING_SECURITY_OAUTH2_RESOURCESERVER_JWT_ISSUERURI`)로 받는다. 설정 파일에는 쓰지 않는다. 값이 없으면 애플리케이션이 시작하지 않는다.
+- 운영 프로필은 발급자 주소(`spring.security.oauth2.resourceserver.jwt.issuer-uri`)를 환경 변수(`SPRING_SECURITY_OAUTH2_RESOURCESERVER_JWT_ISSUERURI`)로 받는다. 설정 파일에는 쓰지 않는다. 값이 없으면 애플리케이션이 시작하지 않는다(`JwtDecoder` 빈이 없어 보안 설정을 만들 수 없다). 값이 있으면 Spring Boot의 디코더가 처음 토큰을 검증할 때 그 주소의 OpenID 디스커버리 문서에서 JWKS 주소를 읽고, 서명·만료·`iss`를 검증한다. 둘 다 `platform.internal.security.IssuerJwtTests`가 기본 프로필에서 확인한다(`docs/06-testing.md` 2절).
 - `local` 프로필은 환경 변수 `BPP_LOCAL_JWT_SECRET`(32바이트 이상)의 대칭 키(HS256)로 서명한 토큰을 검증한다. 토큰을 만드는 도구는 `src/test` 아래에만 둔다(`./gradlew -q localJwt --args='<sub> <scope>...'`).
 - `test` 프로필은 테스트가 실행마다 만든 키로 검증한다. 보통은 `spring-security-test`의 `jwt()`로 인증을 넣는다.
 - 컨트롤러는 행위자를 `Authentication#getName()`(JWT의 `sub`)으로 꺼내 서비스에 `String`으로 넘긴다.

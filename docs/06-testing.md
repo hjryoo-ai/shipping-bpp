@@ -30,20 +30,49 @@
 
 | 도구 | 쓰임 |
 | --- | --- |
-| `@IntegrationTest` | API·모듈 통합 테스트의 유일한 구성. `@SpringBootTest` + MockMvc + `TestcontainersConfiguration` + `test` 프로필. 이것만 붙이면 컨텍스트 하나를 공유한다. `@MockitoBean`, `@TestPropertySource`, `@DirtiesContext`, 추가 `@Import`를 붙이지 않는다 |
+| `@IntegrationTest` | API·모듈 통합 테스트의 기본 구성. 기본 프로필과 HTTP 모드가 필요한 테스트만 `@DefaultProfileTest`(아래)를 쓴다. `@SpringBootTest` + MockMvc + `TestcontainersConfiguration` + `test` 프로필. 이것만 붙이면 컨텍스트 하나를 공유한다. `@MockitoBean`, `@TestPropertySource`, `@DirtiesContext`, 추가 `@Import`를 붙이지 않는다 |
 | `ResetTestStateExtension` | `@IntegrationTest`가 등록. 테스트마다 업무 테이블과 Spring Batch 메타 테이블을 `TRUNCATE ... RESTART IDENTITY CASCADE`로 비우고(`account`, `flyway_schema_history` 제외) `TestClock`을 되돌리고, `test` 프로필의 파일 모드 수신 폴더(`build/test-inbox/<원천>`)를 비운다 |
 | `TestClock` | 애플리케이션의 `Clock`을 대신한다. 기본 `2027-02-03T01:00:00Z`. `set`, `advance`로 옮긴다 |
 | `TestJwts` | `scopes("bpp.read")`는 MockMvc 요청에 JWT를 넣는다. `bearer(sub, scope...)`는 `test` 프로필에서만 통하는 실제 서명 토큰 |
 | `JobAwaiter` | 작업이 끝날 때까지 10ms 간격으로 확인한다(기본 10초 제한) |
 | `OpenApiContract` | 응답 JSON과 계약 비교(5절) |
 | `ProblemMatchers.problem(status, code)` | 오류 응답의 상태, `application/problem+json`, `type`, `code`, `Problem` 스키마를 한 번에 확인 |
+| `LockWaits.awaitLockWait(jdbc, 문장 일부)` | 다른 세션이 그 문장을 실행하다 잠금을 기다릴 때까지 `pg_stat_activity`를 10ms 간격으로 확인한다(10초 제한). 경합 테스트가 순서를 정하는 유일한 수단이다 |
+| `HeldTransaction.start(transactionManager, 작업)` | 작업을 다른 스레드의 트랜잭션에서 실행하고 커밋하지 않은 채 잠금을 쥐고 있는다. `commit()`으로 커밋하고, `close()`는 커밋하지 않았으면 되돌린다(실패한 테스트가 잠금을 남기지 않는다) |
+| `@DefaultProfileTest` | 두 번째 공유 컨텍스트(아래). 기본 프로필, 모든 외부 시스템이 HTTP 모드 |
+| `FakeExternalSystems` | `@DefaultProfileTest`의 외부 시스템. JDK 내장 `HttpServer` 하나가 루프백 주소의 빈 포트에서 발급자(`/issuer`), 원천(`/sources/<원천>`), 최적화 엔진(`/optimizer`)을 흉내 낸다. 받은 요청을 모두 기록하고(`requests`), 테스트가 응답을 정한다(`onSources`, `onOptimizer`). 테스트마다 기록과 응답을 비운다(원천은 빈 페이지, 최적화 엔진은 `500`) |
+| `TestIssuer` | `FakeExternalSystems`가 내보내는 발급자. 실행마다 만든 RSA 키의 JWKS와 OpenID 디스커버리 문서를 주고, 그 키로 서명한 토큰(`token`)과 틀린 토큰(다른 키, 다른 `iss`, 만료)을 만든다. Nimbus와 Spring Security의 인코더만 쓴다 |
 
 실패와 경합은 컨텍스트를 바꾸지 않고 DB에서 만든다(M5).
 
 - 실패 주입: 테스트가 SQL로 삽입을 거부하는 트리거를 만들고 `finally`에서 반드시 지운다(`MonthEndCloseJobTests`). 테스트마다 비우는 것은 데이터뿐이라 스키마 객체를 남기면 다른 테스트가 깨진다.
-- 경합: 테스트가 자기 연결에서 잠금을 잡거나 커밋하지 않은 줄을 넣고, `pg_stat_activity`에서 애플리케이션의 문장이 잠금을 기다리는 것을 확인한 뒤 놓는다. 잠금은 `finally`에서 되돌린다.
+- 경합: 테스트가 자기 연결에서 잠금을 잡거나 커밋하지 않은 줄을 넣고(또는 `HeldTransaction`으로 애플리케이션의 작업 하나를 커밋 직전에 붙잡고), `pg_stat_activity`에서 애플리케이션의 문장이 잠금을 기다리는 것을 확인한 뒤(`LockWaits`) 놓는다. 잠금은 `finally`(또는 `HeldTransaction.close()`)에서 되돌린다. 고정 길이로 잠자고 순서를 기대하지 않는다.
+    - 계획 버전의 경합(`planning.PlanVersionConcurrencyTests`): 확정과 수치 입력, 복사와 삭제를 두 순서 모두. 한쪽을 `HeldTransaction`으로 붙잡고 다른 쪽을 API로 보낸다.
+    - 적재의 동시 실행(INV-L2, `integration.LoadConcurrencyTests`): 테스트 연결이 `load_batch`를 `exclusive` 모드로 잠가 첫 적재 작업을 배치 행을 쓰기 직전에 붙잡는다. 그래서 작업이 둘째 요청보다 먼저 끝나는 일이 없다. 동시 요청은 스레드 둘이 `CyclicBarrier`로 같은 순간에 출발한다.
 - `202`를 받은 테스트는 작업이 끝날 때까지 기다린다(`JobAwaiter`). 도는 작업이 다음 테스트의 `TRUNCATE`와 교착할 수 있다.
-- 최적화 구현의 대체(M6): 테스트 컨텍스트의 최적화 모드는 `greedy` 하나다. 다른 해를 내는 구현이 필요한 테스트는 빈을 바꾸지 않고, `deployment`의 내부 진입점(`DeploymentService`의 패키지 전용 `startOptimization(…, DeploymentOptimizer)`)에 구현을 인자로 넘긴다. HTTP 구현은 `MockRestServiceServer`에 묶어 만든다(`integration.internal.adapter.TestHttpDeploymentOptimizers`).
+- 최적화 구현의 대체(M6): `@IntegrationTest` 컨텍스트의 최적화 모드는 `greedy` 하나다. 다른 해를 내는 구현이 필요한 테스트는 빈을 바꾸지 않고, `deployment`의 내부 진입점(`DeploymentService`의 패키지 전용 `startOptimization(…, DeploymentOptimizer)`)에 구현을 인자로 넘긴다. HTTP 구현은 `MockRestServiceServer`에 묶어 만든다(`integration.internal.adapter.TestHttpDeploymentOptimizers`).
+
+### 두 번째 컨텍스트: 기본 프로필과 HTTP 모드 (`@DefaultProfileTest`)
+
+`@IntegrationTest`의 컨텍스트는 `test` 프로필이고 원천은 파일 모드, 최적화는 `greedy`다. 그래서 운영에서 쓰는 두 가지, 즉 발급자 주소로 하는 JWT 검증(`docs/01-architecture.md` 7절)과 설정으로 켠 HTTP 어댑터의 전체 흐름(`docs/05-integration-batch.md` 3절, 6절)은 그 컨텍스트에서 확인할 수 없다. 둘을 컨텍스트 하나로 묶어 확인한다(2026-12-18 추가).
+
+| 항목 | 값 |
+| --- | --- |
+| 프로필 | 없음(기본 = 운영) |
+| JWT | Spring Boot의 `issuer-uri` 디코더. 발급자는 `TestIssuer` |
+| 원천 | `ops`, `cargo`, `finance`는 `http`(기준 주소 `FakeExternalSystems`의 `/sources/<원천>`), `crm`, `market`은 `disabled` |
+| 최적화 | `http`(기준 주소 `/optimizer`). 컨텍스트에 `HttpDeploymentOptimizer`만 있다 |
+| 테스트가 따로 주는 속성 | OTLP 전송 끄기 셋(`management.otlp.metrics.export.enabled`, `management.tracing.export.enabled`, `management.logging.export.otlp.enabled`). 기본 프로필은 `localhost:4318`로 보내려 하기 때문이다 |
+| 공유하는 것 | PostgreSQL 컨테이너, `TestSupportConfiguration`(시계, DB 정리, `JobAwaiter`, 스팬 기록), `ResetTestStateExtension` |
+
+- 서버의 포트는 시작할 때 정해지므로 속성은 애너테이션이 아니라 `DefaultProfileTest.Initializer`(`ApplicationContextInitializer`)가 넣는다. 이 애너테이션만 붙인 클래스는 컨텍스트 하나를 공유한다. `@DirtiesContext`, `@TestPropertySource`, `@MockitoBean`, 추가 `@Import`를 붙이지 않는다.
+- `TestSupportConfiguration`의 테스트용 `JwtDecoder`는 `test` 프로필에서만 만든다. 그래서 이 컨텍스트에서는 Spring Boot의 발급자 디코더가 그대로 쓰인다. 다른 테스트 도구는 두 컨텍스트가 같다.
+- 두 컨텍스트가 같은 DB를 쓰므로 테스트는 서로의 데이터에 기대지 않는다(테스트마다 비운다). `202`를 받으면 `JobAwaiter`로 기다리는 규칙도 같다.
+- HTTP 원천 어댑터는 5xx와 입출력 오류에 1, 2, 4초를 실제로 기다린다. 이 컨텍스트의 테스트는 원천의 실패를 4xx로만 만든다(5xx와 재시도는 `HttpSourceFeedClientTests`가 대기 없이 확인한다). 최적화 엔진은 다시 시도하지 않으므로 5xx도 쓴다.
+- 테스트: `platform.internal.security.IssuerJwtTests`(발급자 토큰의 `200`, `403`, `401` 다섯 경우, 발급자 주소가 없으면 시작하지 않음), `integration.HttpSourceLoadFlowTests`(요청 경로와 `cursor`, 페이지 따라가기, INV-L6, 대사 실패, 4xx), `integration.HttpOptimizationFlowTests`(요청 본문, 저장과 `CAP_CEU`, INV-D1 위반, 4xx·5xx).
+- "발급자 주소가 없으면 시작하지 않는다"는 이 컨텍스트가 아니라, 같은 DB에 접속하는 애플리케이션 전체를 `SpringApplicationBuilder`로 직접 띄워 확인한다. 이때 `src/test`의 클래스는 컴포넌트 스캔에서 뺀다(`TypeExcludeFilter`). 빼지 않으면 공유 컨테이너의 설정까지 읽히고, 시작에 실패한 컨텍스트가 닫히면서 컨테이너를 멈춘다.
+
+컨텍스트는 모두 셋이다: `@IntegrationTest`, `@DefaultProfileTest`, `ApplicationContextTests`(실제 서버, `test` 프로필).
 
 ## 3. 골든 데이터
 

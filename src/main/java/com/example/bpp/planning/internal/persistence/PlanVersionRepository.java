@@ -33,4 +33,14 @@ public interface PlanVersionRepository extends JpaRepository<PlanVersion, Long> 
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select v from PlanVersion v where v.id = :id")
     Optional<PlanVersion> findByIdForUpdate(@Param("id") long id);
+
+    /**
+     * {@code select ... for share}: the base of a copy (INV-P8). Conflicts with the lock of
+     * {@link #findByIdForUpdate} only, so copies of one base run side by side, but a copy and the deletion
+     * of its base happen one after the other: a deletion that commits first leaves nothing to copy, and a
+     * copy that commits first is seen by the deletion as a version based on it.
+     */
+    @Lock(LockModeType.PESSIMISTIC_READ)
+    @Query("select v from PlanVersion v where v.id = :id")
+    Optional<PlanVersion> findByIdForShare(@Param("id") long id);
 }
