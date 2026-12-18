@@ -194,6 +194,19 @@ OAuth2 리소스 서버다. JWT의 `scope` 클레임으로 권한을 판단한�
 - 컨트롤러는 행위자를 `Authentication#getName()`(JWT의 `sub`)으로 꺼내 서비스에 `String`으로 넘긴다.
 - 인증 없이 열리는 경로는 `/actuator/health`뿐이다.
 
+### 권한 확인의 순서
+
+권한의 기준은 컨트롤러 메서드의 `@PreAuthorize` 하나다. scope를 URL 패턴 목록 같은 두 번째 표에 따로 적지 않는다. 그 애너테이션을 요청 처리의 두 곳에서 평가한다.
+
+1. **인자 변환 전.** Spring MVC가 요청을 컨트롤러 메서드에 연결한 직후, 본문을 읽고 경로·쿼리 값을 변환하고 `@Valid`로 검증하기 **전에** `platform`의 `HandlerInterceptor`가 그 메서드의 `@PreAuthorize`를 평가한다. 평가 수단은 메서드 보안과 같은 Spring Security의 `PreAuthorizeAuthorizationManager`다. 거부하면 `403 forbidden`이고 `errors`가 없다.
+2. **메서드 호출 때.** `@EnableMethodSecurity`의 메서드 보안이 그대로 다시 확인한다(두 번째 방어선).
+
+그래서 scope가 없는 호출자는 본문이 깨졌거나 필드가 틀렸거나 경로·쿼리 값의 형식이 틀려도 `400`이 아니라 `403`을 받고, 검증 상세를 보지 못한다. 형식 검사(`400`)와 서비스의 검사 순서(`404`, `409`, `422`, 각 절의 "검사 순서")는 모두 권한 확인을 통과한 뒤에 돈다.
+
+- 1의 평가는 인자가 아직 없을 때 하므로 표현식이 메서드 인자(`#id` 같은 변수)를 쓰면 안 된다. 이 프로젝트의 표현식은 모두 `hasAuthority('SCOPE_…')`이고, 구조 테스트(`ControllerAuthorizationTests`)가 모든 요청 매핑 메서드에 `@PreAuthorize`가 있고 표현식에 변수 참조가 없음을 확인한다.
+- 요청을 메서드에 연결하기 전에 정해지는 응답은 권한 확인보다 앞선다: 토큰 없음·무효(`401`, 필터 체인), 없는 경로(`404`), 경로는 있으나 받지 않는 HTTP 메서드(`405`). 연결할 메서드가 없으므로 평가할 애너테이션도 없다. 컨트롤러가 `consumes`와 `produces`를 적지 않으므로 `415`(본문을 읽을 때)와 `406`(응답을 쓸 때)은 권한 확인 뒤에 정해진다.
+- `@PreAuthorize`가 없는 핸들러(예: 테스트가 보안에서 제외한 경로, actuator)는 1에서 아무것도 하지 않는다.
+
 ## 8. 오류 응답
 
 모든 오류는 RFC 9457 Problem Details(`application/problem+json`)로 응답한다. `type`은 `urn:bpp:problem:<code>` 형식이다.
@@ -220,7 +233,7 @@ OAuth2 리소스 서버다. JWT의 `scope` 클레임으로 권한을 판단한�
 도메인 예외는 `shared.DomainException`의 `sealed` 계층으로 두고, `platform`의 `@RestControllerAdvice` 한 곳에서 `switch` 패턴 매칭으로 변환한다.
 
 - `405`, `406`, `415`, `500`은 Spring MVC가 직접 내는 상황이라 표에 따로 둔다. 업무 코드에서는 던지지 않는다.
-- 메서드 보안(`@PreAuthorize`)의 거부도 `403 forbidden`이다. 필터 체인의 `401`, `403`도 같은 형식으로 응답하고 `WWW-Authenticate: Bearer …` 헤더를 붙인다.
+- 메서드 보안(`@PreAuthorize`)의 거부도 `403 forbidden`이다. 인자 변환 전의 확인(7절)이 거부해도 같다. 필터 체인의 `401`, `403`도 같은 형식으로 응답하고 `WWW-Authenticate: Bearer …` 헤더를 붙인다.
 
 ## 9. 설정
 

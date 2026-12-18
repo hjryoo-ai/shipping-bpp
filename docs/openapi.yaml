@@ -696,7 +696,9 @@ components:
       name: to
       in: query
       required: true
-      description: Inclusive. At most 12 months after `from`.
+      description: >-
+        Inclusive. The range from `from` to `to`, both ends included, covers at most 12 months:
+        with `from` 2027-01, the latest `to` is 2027-12.
       schema: { $ref: '#/components/schemas/Period' }
 
   responses:

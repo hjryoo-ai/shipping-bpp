@@ -19,7 +19,8 @@ import org.springframework.stereotype.Component;
  *
  * <ol>
  *   <li>Each month on its own.
- *   <li>Trades by margin per CEU, highest first; ties by trade code.
+ *   <li>Trades with a negative margin per CEU are left out: serving them lowers the objective. The rest by
+ *       margin per CEU, highest first; ties by trade code. A zero margin stays in.
  *   <li>For each trade, vessels by capacity, largest first; ties by IMO number.
  *   <li>Voyages = {@code min(days left ÷ roundVoyageDays, demand left ÷ capacityCeu)} rounded <em>down</em>
  *       to 2 decimals; zero skips the vessel.
@@ -53,6 +54,7 @@ class GreedyDeploymentOptimizer implements DeploymentOptimizer {
             List<DeploymentProblem.Demand> demands = problem.demand().stream()
                     .filter(demand -> demand.period().equals(month.period()))
                     .filter(demand -> tradesByCode.containsKey(demand.tradeCode()))
+                    .filter(demand -> demand.marginPerCeu().amount().signum() >= 0)
                     .sorted(Comparator.comparing((DeploymentProblem.Demand demand) -> demand.marginPerCeu().amount())
                             .reversed()
                             .thenComparing(DeploymentProblem.Demand::tradeCode))

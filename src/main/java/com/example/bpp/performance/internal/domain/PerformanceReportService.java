@@ -22,8 +22,8 @@ import org.springframework.transaction.annotation.Transactional;
 @Transactional(readOnly = true)
 public class PerformanceReportService {
 
-    /** {@code to} is at most this many months after {@code from} (contract parameter {@code ToPeriod}). */
-    static final int MAX_MONTHS_AFTER_FROM = 12;
+    /** {@code from} to {@code to}, both included, covers at most this many months (contract parameter {@code ToPeriod}). */
+    static final int MAX_MONTHS = 12;
 
     private final PlanVersions planVersions;
     private final Trades trades;
@@ -38,7 +38,7 @@ public class PerformanceReportService {
     /**
      * @param tradeCode only this trade; {@code null} for all. An unknown code gives no lines
      * @throws ValidationFailedException at {@code planVersionId} (no such version) and {@code to} (before
-     *     {@code from}, or more than 12 months after it), all reported together
+     *     {@code from}, or a range of more than 12 months, both ends included), all reported together
      * @throws com.example.bpp.shared.FxRateMissingException when a non-USD line has no rate
      */
     public List<VarianceLine> variance(long planVersionId, Period from, Period to, String tradeCode) {
@@ -63,9 +63,9 @@ public class PerformanceReportService {
         }
         if (to.isBefore(from)) {
             errors.add(Violation.at("to", "must not be before from (" + from + ")"));
-        } else if (to.isAfter(from.plusMonths(MAX_MONTHS_AFTER_FROM))) {
-            errors.add(Violation.at("to", "must be at most " + MAX_MONTHS_AFTER_FROM + " months after from ("
-                    + from.plusMonths(MAX_MONTHS_AFTER_FROM) + " at the latest)"));
+        } else if (to.isAfter(from.plusMonths(MAX_MONTHS - 1))) {
+            errors.add(Violation.at("to", "must be within " + MAX_MONTHS + " months of from, both included ("
+                    + from.plusMonths(MAX_MONTHS - 1) + " at the latest)"));
         }
         if (!errors.isEmpty()) {
             throw new ValidationFailedException(errors);

@@ -129,6 +129,55 @@ class GreedyDeploymentOptimizerTests {
     }
 
     @Test
+    void leavesATradeWithANegativeMarginOutAndSpendsTheVesselOnTheOthers() {
+        // T1 (100.00) takes 15 days and T0 (0.00) 7.5 of the 30. Without the exclusion T-NEG (-1.00), sorted
+        // last, would take the 7.5 days left (0.50 voyages, objective 99,500.00). With it they stay unused.
+        DeploymentProblem problem = new DeploymentProblem(
+                List.of(new DeploymentProblem.PeriodDays(APRIL, 30)),
+                List.of(vessel("9000011", 1000)),
+                List.of(trade("T1", 15), trade("T-NEG", 15), trade("T0", 15)),
+                List.of(demand(APRIL, "T1", "1000", "100.00"),
+                        demand(APRIL, "T-NEG", "100000", "-1.00"),
+                        demand(APRIL, "T0", "500", "0.00")));
+
+        DeploymentSolution solution = optimizer.optimize(problem);
+
+        assertThat(lines(problem, solution)).containsExactly(
+                "2027-04 9000011 T1 1.00 1000.00",
+                "2027-04 9000011 T0 0.50 500.00");
+        assertThat(solution.objective().amount().toPlainString()).isEqualTo("100000.00");
+    }
+
+    @Test
+    void neverAssignsATradeWithANegativeMarginEvenWithDaysLeft() {
+        // The vessel has all 30 days free; a negative margin per CEU only lowers the objective.
+        DeploymentProblem problem = new DeploymentProblem(
+                List.of(DeploymentProblem.PeriodDays.of(APRIL)),
+                List.of(vessel("9000011", 1000), vessel("9000012", 500)),
+                List.of(trade("T1", 10)),
+                List.of(demand(APRIL, "T1", "5000", "-0.01")));
+
+        DeploymentSolution solution = optimizer.optimize(problem);
+
+        assertThat(solution.assignments()).isEmpty();
+        assertThat(solution.objective().amount().toPlainString()).isEqualTo("0.00");
+    }
+
+    @Test
+    void stillAssignsATradeWithAZeroMargin() {
+        DeploymentProblem problem = new DeploymentProblem(
+                List.of(DeploymentProblem.PeriodDays.of(APRIL)),
+                List.of(vessel("9000011", 1000)),
+                List.of(trade("T1", 10)),
+                List.of(demand(APRIL, "T1", "1500", "0.00")));
+
+        DeploymentSolution solution = optimizer.optimize(problem);
+
+        assertThat(lines(problem, solution)).containsExactly("2027-04 9000011 T1 1.50 1500.00");
+        assertThat(solution.objective().amount().toPlainString()).isEqualTo("0.00");
+    }
+
+    @Test
     void givesAnEmptySolutionWithoutDemand() {
         DeploymentProblem problem = new DeploymentProblem(
                 List.of(DeploymentProblem.PeriodDays.of(APRIL)),

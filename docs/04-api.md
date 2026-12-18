@@ -21,7 +21,7 @@
 - `GET /plan-versions/{id}/lines`의 `tradeCode`가 없는 항로면 빈 배열이다(필터이므로 `400`이 아니다).
 - `GET /voyages`는 출항일 최신순, 같으면 `id` 내림차순이다. `departureFrom`과 `departureTo`는 양 끝을 포함한다. `tradeCode`가 없는 항로이거나 `departureFrom`이 `departureTo`보다 늦으면 빈 페이지(`totalItems` 0)다. `page`가 0 미만, `size`가 1~200 밖이면 `400`(`pointer`는 그 파라미터)이다. 마지막 페이지 뒤의 `page`는 `items`가 빈 페이지다.
 - `GET /performance/variance`와 `GET /performance/kpis`(M4):
-    - `planVersionId`가 없는 버전이면 `400`(`pointer` `planVersionId`). `to`가 `from`보다 앞이거나 `from`보다 12개월 넘게 뒤면(`2027-01`이면 `2028-01`까지 받는다. 계약의 `ToPeriod` 설명 그대로) `400`(`pointer` `to`). 둘 다 어기면 둘 다 담는다. 파라미터가 빠지거나 형식이 틀려도 `400`이고 `pointer`는 그 파라미터다.
+    - `planVersionId`가 없는 버전이면 `400`(`pointer` `planVersionId`). `to`가 `from`보다 앞이거나 `from`부터 `to`까지(양 끝 포함)가 12개월을 넘으면(`2027-01`이면 `2027-12`까지 받고 `2028-01`은 거부한다. 계약의 `ToPeriod`) `400`(`pointer` `to`). 둘 다 어기면 둘 다 담는다. 파라미터가 빠지거나 형식이 틀려도 `400`이고 `pointer`는 그 파라미터다.
     - 계획 버전의 상태는 보지 않는다. `DRAFT` 버전과도 비교할 수 있다.
     - `tradeCode`가 없는 항로면 빈 배열이다(필터이므로 `400`이 아니다). 줄이 없는 월은 결과에 없다.
     - 차이 줄은 월, 항로 코드, 계정 정렬 순서다. 금액(USD)과 수량은 소수 2자리, `variancePct`는 소수 2자리이고 계획이 0이면 `null`이다. `variance`는 저장 자리수의 실적 − 계획을 소수 2자리로 반올림한 값이다.
@@ -38,7 +38,7 @@
 
 - 컨트롤러는 입력 검증, 서비스 호출, 응답 변환만 한다. 업무 규칙을 넣지 않는다.
 - 요청 `record`에 Bean Validation 애너테이션을 붙이고 컨트롤러 파라미터에 `@Valid`를 붙인다. 형식 검증(패턴, 길이, 필수)은 여기서, 업무 규칙(INV-…)은 서비스에서 한다.
-- 권한은 메서드에 `@PreAuthorize("hasAuthority('SCOPE_bpp.plan.write')")`처럼 적는다. 계약의 `security`와 같아야 한다.
+- 권한은 메서드에 `@PreAuthorize("hasAuthority('SCOPE_bpp.plan.write')")`처럼 적는다. 계약의 `security`와 같아야 한다. 요청 매핑 메서드마다 반드시 붙인다. 이 애너테이션은 인자 변환과 `@Valid` 검증 **전에** 평가되므로(`docs/01-architecture.md` 7절) scope가 없는 호출자는 형식 오류와 무관하게 `403`을 받는다. 표현식에서 메서드 인자(`#id`)를 쓰지 않는다.
 - 컨트롤러 메서드 이름은 계약의 `operationId`와 같게 한다.
 - Spring Boot 4는 Jackson 3을 쓴다. 패키지가 `tools.jackson`으로 바뀌었으므로 Jackson 2 예제(`com.fasterxml.jackson.databind`)를 그대로 옮기지 않는다. 소수의 문자열 직렬화는 `platform` 모듈의 전역 설정 한 곳에서 한다.
 - 계약 일치 테스트: 각 엔드포인트의 통합 테스트는 응답 본문의 필드 이름과 타입을 계약과 비교한다. 방법은 `docs/06-testing.md`.

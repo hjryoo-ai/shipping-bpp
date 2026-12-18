@@ -105,16 +105,27 @@ class PerformanceControllerTests {
     }
 
     @Test
-    void toIsAtMostTwelveMonthsAfterFrom() throws Exception {
-        mvc.perform(variance("2027-01", "2028-01").with(TestJwts.scopes("bpp.read")))
+    void theRangeFromFromToToCoversAtMostTwelveMonthsBothIncluded() throws Exception {
+        mvc.perform(variance("2027-01", "2027-12").with(TestJwts.scopes("bpp.read")))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.length()").value(17));
 
-        mvc.perform(variance("2027-01", "2028-02").with(TestJwts.scopes("bpp.read")))
+        mvc.perform(variance("2027-01", "2028-01").with(TestJwts.scopes("bpp.read")))
                 .andExpect(ProblemMatchers.problem(400, "validation-failed"))
+                .andExpect(jsonPath("$.errors.length()").value(1))
                 .andExpect(jsonPath("$.errors[0].pointer").value("to"))
                 .andExpect(jsonPath("$.errors[0].message")
-                        .value("must be at most 12 months after from (2028-01 at the latest)"));
+                        .value("must be within 12 months of from, both included (2027-12 at the latest)"));
+    }
+
+    @Test
+    void getKpisAppliesTheSameTwelveMonthRange() throws Exception {
+        mvc.perform(kpis("2027-01", "2027-12").with(TestJwts.scopes("bpp.read")))
+                .andExpect(status().isOk());
+
+        mvc.perform(kpis("2027-01", "2028-01").with(TestJwts.scopes("bpp.read")))
+                .andExpect(ProblemMatchers.problem(400, "validation-failed"))
+                .andExpect(jsonPath("$.errors[0].pointer").value("to"));
     }
 
     @Test

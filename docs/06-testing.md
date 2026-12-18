@@ -24,7 +24,7 @@
 - PostgreSQL 컨테이너는 `TestcontainersConfiguration`(`@TestConfiguration`, `@ServiceConnection`) 하나에서 만들고 모든 통합 테스트가 공유한다. 이미지는 `postgres:19`.
 - Testcontainers 2에서는 클래스가 `org.testcontainers.postgresql.PostgreSQLContainer`이고 제네릭 인자가 없다.
 - H2 같은 인메모리 DB로 대체하지 않는다. 스키마가 PostgreSQL 기능(트리거, `nulls not distinct`, `jsonb`)을 쓴다.
-- 인증은 `SecurityMockMvcRequestPostProcessors.jwt()`로 scope를 넣는다. 엔드포인트마다 "scope가 있으면 통과, 없으면 `403`, 토큰이 없으면 `401`"을 확인한다.
+- 인증은 `SecurityMockMvcRequestPostProcessors.jwt()`로 scope를 넣는다. 엔드포인트마다 "scope가 있으면 통과, 없으면 `403`, 토큰이 없으면 `401`"을 확인한다. scope가 없으면 요청 형식이 틀려도 `403`이다(`docs/01-architecture.md` 7절의 권한 확인 순서). 구조 테스트 `ControllerAuthorizationTests`가 모든 요청 매핑 메서드에 `@PreAuthorize`가 있는지 확인한다.
 
 ### 테스트 도구 (`src/test/java/com/example/bpp/support`)
 
