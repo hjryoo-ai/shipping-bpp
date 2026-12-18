@@ -260,7 +260,7 @@ sequenceDiagram
 - 지표: `bpp.load.records`(태그 `source`, `feed`, `outcome` = `APPLIED`, `SKIPPED`, `REJECTED`. 스테이징에서 거부된 것 포함), `bpp.load.reconciliation.failures`(태그 `source`, `feed`).
 - 감사 로그: 배치가 끝날 때(`APPLIED`, `RECON_FAILED`, `FAILED`) 그 상태 변경과 같은 트랜잭션에서 `entity_type` `load_batch`, `action` `LOAD_BATCH_FINISHED`, `entity_id` 배치 ID, `actor` 작업 요청자, `detail`에 `source`, `feed`, `status`, `jobId`, 네 건수를 남긴다.
 
-**공개 타입.** `integration`은 다른 모듈에 공개하는 타입이 없다(업무 모듈은 `integration`을 모른다). 포트와 어댑터, 서비스는 모두 `internal` 아래에 있다.
+**공개 타입.** `integration`은 다른 모듈에 공개하는 타입이 없다(업무 모듈은 `integration`을 모른다). 포트와 어댑터, 서비스는 모두 `internal` 아래에 있다. 업무 모듈이 공개한 포트(`performance.CloseBlockingLoads`, 5절)는 `internal` 아래의 클래스가 구현한다.
 
 ### 규칙
 
@@ -379,6 +379,40 @@ flowchart TD
 - `close_kpi`에는 항로마다 6개 지표와 전체(`trade_id`가 `null`) 6개 지표를 넣는다. 값은 `KpiCalculator`로 계산한다.
 - 마감된 월의 차이와 지표 조회는 이 두 테이블에서 읽는다(INV-C7). 조회 범위에 열린 월과 닫힌 월이 섞이면 월별로 출처를 나눈다.
 - **재시작 뒤 정리.** 애플리케이션이 시작할 때 `CLOSING`으로 남은 `period_close` 줄은 앞 프로세스의 마감이 끝나지 못한 것이다. `performance` 모듈이 시작할 때 이 줄을 지워 그 달을 다시 연다. 실패한 마감과 같은 처리다(INV-C6). 마감 작업 자체는 `platform`이 `FAILED`(`interrupted by restart`)로 바꾼다(`docs/01-architecture.md` 5절). 이 정리가 없으면 그 달의 실적 적재(INV-A2)와 마감이 영원히 막힌다.
+
+### 적재 배치 포트 (INV-C4)
+
+`performance`는 `integration`을 모르고(`docs/01-architecture.md` 3절), `load_batch`는 읽기 모델의 예외 목록(`docs/03-database.md` 4절)에 없다. 그래서 `performance`가 포트를 공개하고 `integration`이 구현한다(`deployment.DeploymentOptimizer`와 같은 방식).
+
+```java
+// performance 모듈 최상위 패키지
+public interface CloseBlockingLoads {
+    List<BlockingLoad> find();   // 배치 ID 순
+}
+public record BlockingLoad(long loadBatchId, String sourceSystem, String feed, String status) {}
+```
+
+- 구현은 `integration.internal`의 `LoadBatchCloseBlockers`다. 호출자의 트랜잭션에 참여한다.
+- 돌려주는 배치: 상태가 `RECEIVING`이나 `STAGED`인 배치, 그리고 상태가 `RECON_FAILED`이면서 ID가 더 큰 같은 (원천, 피드)의 `APPLIED` 배치가 없는 배치. "그 뒤"는 배치 ID로 판단한다(ID는 만든 순서다. `started_at`은 같은 시각일 수 있다). `FAILED` 배치는 막지 않는다(재시작 정리가 만든 것 포함).
+- `status`는 `RECEIVING`, `STAGED`, `RECON_FAILED` 중 하나다. `sourceSystem`과 `feed`는 이름 문자열이다(`CARGO`, `ACTUALS`).
+- `errors`의 문구는 `performance`가 만든다: `load batch 7 (CARGO ACTUALS) is still STAGED`, `load batch 8 (FINANCE ACTUALS) failed reconciliation and no later FINANCE ACTUALS load was applied`.
+
+### 구현 결정 (M5)
+
+**흐름.**
+
+1. 요청 검사(`docs/02-domain-model.md` 8절의 순서)는 읽기 전용 트랜잭션 하나다.
+2. 통과하면 짧은 트랜잭션 하나에서 작업(`MONTH_END_CLOSE`, 파라미터 `period`, `planVersionId`)을 제출하고 `period_close`에 `CLOSING` 줄(`plan_version_id`, `job_id`)을 넣는다. 줄이 이미 있으면(동시 요청) 이 트랜잭션을 되돌리고 `409 period-closed`다. 작업 행도 함께 되돌려지므로 작업은 시작되지 않는다. 커밋되면 `202`다.
+3. 작업 본문은 트랜잭션 **하나**에서 다음을 순서대로 한다. ① 자기 `CLOSING` 줄을 `select ... for update`로 잡는다. ② 선행 조건(INV-C2~C5)을 다시 확인한다. INV-C4의 재확인은 `CLOSING`이 커밋된 **뒤**, 스냅샷을 계산하기 **앞**이다. `CLOSING` 커밋 전에 시작한 적재는 배치 행(`RECEIVING`/`STAGED`)이 먼저 커밋돼 있으므로 여기서 걸리고, 커밋 뒤에 시작한 적재의 실적은 INV-A2로 거부된다. ③ 기준 SQL로 그 달 전체의 차이를 계산해 `close_variance`에 넣는다. ④ 같은 줄로 `KpiAggregation`의 항로별 지표와 전체 지표를 계산해 `close_kpi`에 넣는다. ⑤ `CLOSED`로 바꾸고 `closed_by`(작업 요청자), `closed_at`(`Clock`)을 쓴다. ⑥ 감사 로그.
+4. 본문이 어떤 이유로든 실패하면 3의 트랜잭션은 되돌려지고(스냅샷이 남지 않는다), 새 트랜잭션에서 그 작업의 `CLOSING` 줄을 지운다. 작업은 `FAILED`다.
+
+**작업의 실패 사유.** 선행 조건 재확인의 위반은 `ClosePreconditionsFailedException`을 그대로 던진다(`Period 2027-01 cannot be closed: load batch 7 (CARGO ACTUALS) is still STAGED`). 그 밖의 예외는 `UserVisibleMessage`를 구현한 예외로 감싸 `Month-end close of 2027-01 failed and the period was reopened: ` 뒤에 원래 예외에 `describe`를 적용한 문구를 붙인다(`unexpected error (DataIntegrityViolationException), see the server log`). 원래 예외는 `cause`로만 연결한다.
+
+**작업 결과.** `{"period": "2027-01", "planVersionId": 1, "varianceRows": 17, "kpiRows": 18}`.
+
+**기록.** 감사 로그는 ⑤와 같은 트랜잭션에서 `entity_type` `period_close`, `action` `PERIOD_CLOSED`, `entity_id` 월(`2027-01`), `actor` 작업 요청자, `detail`에 `planVersionId`, `jobId`, `varianceRows`, `kpiRows`다. 지표 `bpp.close.duration`은 작업 본문 하나의 시간(실패 시 재개방 포함)이고 태그는 `status`(`SUCCEEDED`, `FAILED`)다.
+
+**`GET /closings/{period}`.** 줄이 없으면 `OPEN`이고 나머지 필드는 `null`이다. `CLOSING`이면 `planVersionId`만 있고 `closedBy`, `closedAt`은 `null`이다.
 
 ## 6. 최적화 엔진 연계
 

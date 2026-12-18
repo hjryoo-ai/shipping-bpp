@@ -20,11 +20,13 @@ import java.util.stream.Collectors;
 import org.springframework.stereotype.Component;
 
 /**
- * Figures computed from the current plan and actual lines with {@code docs/sql/variance.sql}. Used for
- * open months. Joins the caller's transaction.
+ * Figures computed from the current plan and actual lines with {@code docs/sql/variance.sql}: open and
+ * closing months, and closed months asked for with another plan version than the close's. Not a
+ * {@link FiguresSource} itself; {@link PeriodRoutedFigures} picks it or {@link SnapshotFigures} per month.
+ * The month-end close freezes what {@link #variance} returns. Joins the caller's transaction.
  */
 @Component
-class LiveFigures implements FiguresSource {
+class LiveFigures {
 
     private final VarianceRepository variance;
     private final Accounts accounts;
@@ -34,8 +36,8 @@ class LiveFigures implements FiguresSource {
         this.accounts = accounts;
     }
 
-    @Override
-    public List<VarianceLine> variance(PlanVersionView version, Period from, Period to, TradeView trade) {
+    /** As {@link FiguresSource#variance}. */
+    List<VarianceLine> variance(PlanVersionView version, Period from, Period to, TradeView trade) {
         Long tradeId = trade == null ? null : trade.id();
         List<VarianceRow> rows = variance.find(version.id(), from, to, tradeId);
         if (rows.stream().anyMatch(row -> row.missingFx() > 0)) {
@@ -50,8 +52,8 @@ class LiveFigures implements FiguresSource {
         return rows.stream().map(row -> line(row, accountsByCode.get(row.accountCode()))).toList();
     }
 
-    @Override
-    public List<KpiLine> kpis(PlanVersionView version, Period from, Period to, TradeView trade) {
+    /** As {@link FiguresSource#kpis}. */
+    List<KpiLine> kpis(PlanVersionView version, Period from, Period to, TradeView trade) {
         List<VarianceLine> lines = variance(version, from, to, trade);
         return trade == null ? KpiAggregation.allTrades(lines) : KpiAggregation.perTrade(lines);
     }
@@ -60,7 +62,8 @@ class LiveFigures implements FiguresSource {
         return Violation.of("No FX rate for " + missing.currency() + " in " + missing.period());
     }
 
-    private static VarianceLine line(VarianceRow row, AccountView account) {
+    /** A read-model row as a line; {@link SnapshotFigures} uses it for frozen rows too. */
+    static VarianceLine line(VarianceRow row, AccountView account) {
         return new VarianceLine(row.period(), row.tradeId(), row.tradeCode(), account,
                 value(account, row.planValue()), value(account, row.actualValue()), value(account, row.variance()),
                 row.variancePct());

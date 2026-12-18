@@ -27,7 +27,7 @@ import tools.jackson.databind.json.JsonMapper;
 class GoldenPerformanceScenarioTests {
 
     /** {@code docs/06-testing.md} section 3, variance table: trade, account, plan, actual, variance, percentage. */
-    private static final List<String> GOLDEN_VARIANCE = List.of(
+    static final List<String> GOLDEN_VARIANCE = List.of(
             "KR-EU VOL_CEU 12000.00 11400.00 -600.00 -5.00",
             "KR-EU CAP_CEU 15000.00 15000.00 0.00 0.00",
             "KR-EU DAYS_VOYAGE 120.00 124.00 4.00 3.33",
@@ -47,7 +47,7 @@ class GoldenPerformanceScenarioTests {
             "KR-NA COST_CHARTER 1800000.00 1800000.00 0.00 0.00");
 
     /** {@code docs/06-testing.md} section 3, KPI table: KPI, then plan and actual per scope. */
-    private static final List<String> GOLDEN_KPIS_ALL = List.of(
+    static final List<String> GOLDEN_KPIS_ALL = List.of(
             "UTILIZATION 0.8000 0.7920",
             "NET_FREIGHT_PER_CEU 840.00 849.70",
             "OPERATING_RESULT 7270000.00 6957000.00",
@@ -55,7 +55,7 @@ class GoldenPerformanceScenarioTests {
             "TCE_PER_DAY 54619.05 52627.36",
             "BUNKER_COST_PER_CEU 180.00 192.42");
 
-    private static final List<String> GOLDEN_KPIS_EU = List.of(
+    static final List<String> GOLDEN_KPIS_EU = List.of(
             "UTILIZATION 0.8000 0.7600",
             "NET_FREIGHT_PER_CEU 800.00 820.00",
             "OPERATING_RESULT 3670000.00 3271000.00",
@@ -63,7 +63,7 @@ class GoldenPerformanceScenarioTests {
             "TCE_PER_DAY 50583.33 45733.87",
             "BUNKER_COST_PER_CEU 175.00 197.37");
 
-    private static final List<String> GOLDEN_KPIS_NA = List.of(
+    static final List<String> GOLDEN_KPIS_NA = List.of(
             "UTILIZATION 0.8000 0.8400",
             "NET_FREIGHT_PER_CEU 900.00 890.00",
             "OPERATING_RESULT 3600000.00 3686000.00",

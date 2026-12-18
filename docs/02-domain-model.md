@@ -301,3 +301,16 @@ public interface DeploymentOptimizer {
 - **INV-C7** 마감 뒤 `close_variance`와 `close_kpi`는 바뀌지 않는다. 마감된 월의 차이와 지표 조회는 스냅샷에서 읽는다.
 
 INV-C2부터 INV-C5까지를 어기면 `422 close-preconditions-failed`이고 `errors`에 어긴 조건을 모두 담는다.
+
+구현 결정(M5):
+
+- **검사 순서.** 본문 형식(`400`, `planVersionId`가 없음) → INV-C1(`409 period-closed`) → 없는 계획 버전(`400 validation-failed`, `pointer` `planVersionId`. 본문의 없는 참조이므로 `404`가 아니다) → 선행 조건(`422`). 선행 조건은 하나를 어겨도 나머지를 모두 검사한다.
+- **INV-C1.** `CLOSED`뿐 아니라 `CLOSING`인 월(마감이 진행 중)에 다시 온 요청도 `409 period-closed`다. 같은 월의 요청 두 개가 동시에 검사를 통과하면 `period_close`에 먼저 줄을 넣은 쪽만 `202`이고 다른 쪽은 `409`다(`insert ... on conflict do nothing`. 기본 키 충돌이 `500`이 되지 않는다).
+- **마감할 수 있는 달.** 끝난 달만 마감한다. 마감할 달이 현재 달(애플리케이션 `Clock`, UTC)이거나 그 뒤면 선행 조건 위반이다(`pointer` `period`). 실적이 아직 들어오는 달을 고정하지 않기 위해서다. INV-C2~C5와 함께 `errors`에 담는다.
+- **INV-C2.** 상태가 `CONFIRMED`가 아닌 것과 회계연도가 다른 것을 따로 담는다(둘 다 `pointer` `planVersionId`).
+- **INV-C3.** "직전 월"은 달력의 직전 월이다. 연도를 넘어도 같다(2027-01의 직전 월은 2026-12). 직전 월이 `CLOSED`여야 하고 `CLOSING`은 마감된 것이 아니다. "마감 이력"은 마감할 달이 아닌 다른 달의 `period_close` 줄(`CLOSING` 포함)이다. 그래서 첫 마감이 진행 중일 때 다른 달의 마감은 첫 마감으로 인정되지 않는다. `pointer`는 `period`다.
+- **INV-C4.** 판정은 `integration`이 구현하는 포트 `performance.CloseBlockingLoads`가 한다(`docs/05-integration-batch.md` 5절). 막는 배치마다 `errors` 항목이 하나다(`pointer` 없음). `RECON_FAILED` 배치는 그 뒤에(배치 ID가 더 큰) 같은 원천과 피드의 `APPLIED` 배치가 있으면 막지 않는다. 적재 배치는 월과 무관하므로 어느 월의 마감이든 모든 원천과 피드의 배치를 본다.
+- **INV-C5.** 마감할 달 전체(모든 항로)의 차이 조회에 환율이 없는 (월, 통화)마다 `errors` 항목이 하나다(`No FX rate for EUR in 2027-01`, `pointer` 없음).
+- **차이 줄이 하나도 없는 달.** 마감할 수 있다. `close_variance`와 `close_kpi`에 줄이 없고, 마감 뒤의 조회도 마감 전처럼 빈 배열이다.
+- **스냅샷의 범위.** 스냅샷은 마감의 비교 대상 버전(`period_close.plan_version_id`)에 대한 것이다. 마감된 달을 그 버전으로 조회하면 스냅샷에서 읽고, **다른 계획 버전으로 조회하면 현재 수치로 계산한다**(열린 달과 같다). 마감된 달의 실적은 INV-A2로 바뀌지 않으므로 이 계산도 그 버전의 계획이 바뀌지 않는 한 같은 값이다. `CLOSING`인 달은 아직 스냅샷이 없으므로 현재 수치로 계산한다.
+- **스냅샷에서 읽는 값.** 차이 줄은 `close_variance`의 계획·실적 값에서 차이(`실적 − 계획`)와 차이율(`round((실적 − 계획) / abs(계획) * 100, 2)`, 계획이 0이면 `null`)을 기준 SQL과 같은 식으로 SQL에서 다시 계산한다. 항로를 지정한 지표 조회는 그 항로의 `close_kpi` 줄(`trade_id` = 그 항로), 전체 지표 조회는 `trade_id`가 `null`인 줄이다. 스냅샷에 없는 항로(그 달에 차이 줄이 없던 항로)는 줄이 없으므로 열린 달과 같이 빈 결과다.

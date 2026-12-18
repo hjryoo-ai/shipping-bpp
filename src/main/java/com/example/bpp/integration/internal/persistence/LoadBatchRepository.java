@@ -138,6 +138,26 @@ public class LoadBatchRepository {
                 .single();
     }
 
+    /**
+     * The batches that block a month-end close (INV-C4), by id: {@code RECEIVING} and {@code STAGED}, and
+     * {@code RECON_FAILED} without an {@code APPLIED} batch of the same source and feed with a greater id.
+     */
+    public List<LoadBatchView> findBlockingClose() {
+        return jdbc.sql("select " + COLUMNS + """
+                         from load_batch b
+                        where b.status in ('RECEIVING', 'STAGED')
+                           or (b.status = 'RECON_FAILED'
+                               and not exists (select 1 from load_batch later
+                                               where later.source_system = b.source_system
+                                                 and later.feed = b.feed
+                                                 and later.status = 'APPLIED'
+                                                 and later.id > b.id))
+                        order by b.id
+                        """)
+                .query(LoadBatchRepository::toView)
+                .list();
+    }
+
     private static LoadBatchView toView(ResultSet rs, int rowNum) throws SQLException {
         return new LoadBatchView(
                 rs.getLong("id"),

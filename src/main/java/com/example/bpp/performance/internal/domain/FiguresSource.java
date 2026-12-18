@@ -8,9 +8,9 @@ import java.util.List;
 /**
  * Where the variance and KPI figures of a range of months come from.
  *
- * <p>M4 has one implementation, {@link LiveFigures}, which computes open months from the current lines.
- * The month-end close (M5) reads closed months from the close snapshot instead (INV-C7); it puts a
- * source here that splits the range by month and asks the live or the snapshot source for each part.
+ * <p>The one implementation is {@link PeriodRoutedFigures}: it reads a month closed against the asked
+ * plan version from the close snapshot ({@link SnapshotFigures}, INV-C7) and computes every other month
+ * from the current lines ({@link LiveFigures}), splitting a mixed range by month.
  */
 interface FiguresSource {
 

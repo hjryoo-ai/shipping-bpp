@@ -105,6 +105,7 @@ erDiagram
 
 - `performance.internal.persistence.VarianceRepository`는 기준 SQL에 두 가지만 더했다. 결과에 `trade_id`를 내고, 항로를 지정한 조회면 두 집계(`p`, `act`) 안에 `trade_id = :tradeId` 조건을 넣는다. 그 밖의 문장은 기준 SQL과 같다. `VarianceSqlTests`가 기준 파일을 그대로 실행한 결과와 비교한다.
 - 환율이 없는 줄이 있으면(`missing_fx > 0`) 같은 범위에서 환율이 없는 (월, 통화)를 따로 조회해 `422 fx-rate-missing`의 `errors`를 만든다.
+- 마감 스냅샷(M5, `CloseSnapshotRepository`)은 `performance`의 테이블이다. 읽을 때 `trade`, `account`만 조인하고, 차이와 차이율은 저장된 계획·실적 값에서 기준 SQL과 같은 식(`actual − plan`, `round((actual − plan) / abs(plan) * 100, 2)`)으로 다시 계산한다. `close_variance`에는 이 두 값의 컬럼이 없다. `close_kpi`의 값은 `numeric(19,4)`에 지표 자리수로 반올림된 값이 들어가므로, 읽을 때 지표 자리수로 되돌리는 것은 값을 바꾸지 않는다.
 - 항차 채산의 합계(`VoyageResultRepository`)는 `voyage_estimate_line` 또는 `actual_line`(`voyage_id`로)을 `account`, `fx_rate`와 조인해 계정별로 더한다. 환산은 기준 SQL과 같이 줄마다 `round(value * rate_to_usd, 2)`다.
 
 ## 5. 매핑

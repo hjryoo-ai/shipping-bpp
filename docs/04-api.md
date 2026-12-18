@@ -27,7 +27,9 @@
     - 차이 줄은 월, 항로 코드, 계정 정렬 순서다. 금액(USD)과 수량은 소수 2자리, `variancePct`는 소수 2자리이고 계획이 0이면 `null`이다. `variance`는 저장 자리수의 실적 − 계획을 소수 2자리로 반올림한 값이다.
     - 지표 줄은 월 순, 월 안에서는 계약의 `kpiCode` 열거 순서(`UTILIZATION`, `NET_FREIGHT_PER_CEU`, `OPERATING_RESULT`, `RESULT_PER_DAY`, `TCE_PER_DAY`, `BUNKER_COST_PER_CEU`)다. `tradeCode`를 주면 그 항로의 지표(`tradeCode`가 그 코드), 빼면 전체 지표(`tradeCode`가 `null`)다. 비율 지표는 소수 4자리, 단가·일당 지표와 `OPERATING_RESULT`는 소수 2자리, 정의되지 않으면 `null`이다.
     - 환율 누락(`422 fx-rate-missing`)은 조회한 범위(월과 `tradeCode`)의 줄만 본다. 다른 항로의 환율 누락은 항로를 지정한 조회를 막지 않는다. `errors`는 (월, 통화)마다 하나, 월과 통화 순이고 `pointer` 없이 `message`가 `No FX rate for EUR in 2027-01` 형식이다.
-    - 이 단계에서는 모든 월을 현재 수치로 계산한다. 마감된 월을 스냅샷에서 읽는 것은 M5다.
+    - 마감된(`CLOSED`) 월을 그 마감의 계획 버전으로 조회하면 스냅샷(`close_variance`, `close_kpi`)에서 읽는다(M5, INV-C7). 범위에 열린 월과 마감된 월이 섞이면 월별로 출처를 나누고, 응답의 모양과 순서는 같다. 다른 계획 버전으로 조회하면 현재 수치로 계산한다. 규칙은 `docs/02-domain-model.md` 8절.
+    - 환율 누락은 현재 수치로 계산하는 월의 줄만 본다(스냅샷에는 INV-C5로 환율 누락이 없다).
+- `POST /closings/{period}`와 `GET /closings/{period}`(M5): 검사 순서, 응답, 오류의 `errors`는 `docs/02-domain-model.md` 8절과 `docs/05-integration-batch.md` 5절. `period`가 `yyyy-MM`이 아니면 `400`(`pointer` `period`), 본문에 `planVersionId`가 없으면 `400`(`pointer` `planVersionId`)이다.
 - `PUT /voyages/{id}/estimate`(M4): 검사 순서와 입력 규칙은 `docs/02-domain-model.md` 6절. 항차가 없으면 `404`, `CANCELLED`면 `400`(`pointer` `voyageId`, INV-V2), 줄 오류의 `pointer`는 `lines[i]`, `lines[i].<필드>`, `bunker`, `bunker.tons`, `bunker.fuelGrade`다.
 - `GET /voyages/{id}/result`(M4): 항차가 없으면 `404`, `planVersionId`가 없는 버전이면 `400`(`pointer` `planVersionId`), 환율이 없으면 `422 fx-rate-missing`(`errors`는 통화마다 하나, `No FX rate for JPY in 2027-01`). 금액은 USD 소수 2자리, `days`는 소수 2자리, `resultPerDay`와 `tcePerDay`는 소수 2자리, `utilization`은 소수 4자리다. 줄이 없는 쪽의 값은 `docs/02-domain-model.md` 6절.
 

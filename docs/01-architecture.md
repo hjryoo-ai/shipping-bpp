@@ -92,6 +92,7 @@ flowchart BT
 규칙:
 
 - 업무 모듈은 `integration`을 모른다. 외부 호출이 필요하면 업무 모듈이 포트 인터페이스를 공개하고 `integration`이 구현한다. 예: `deployment.DeploymentOptimizer`.
+    - 업무 모듈이 `integration`의 상태를 알아야 할 때도 같다. 월 마감의 INV-C4(진행 중이거나 대사에 실패한 적재 배치)는 `performance.CloseBlockingLoads`를 `integration`이 구현한다(`docs/05-integration-batch.md` 5절).
 - 순환 의존은 없다. `ModularityTests`가 `ApplicationModules.of(BppApplication.class).verify()`로 검증한다.
 - 모듈 간 통신은 공개 API의 직접 호출만 쓴다. 애플리케이션 이벤트는 쓰지 않는다. 필요해지면 ADR을 먼저 쓴다.
 
@@ -246,9 +247,9 @@ OAuth2 리소스 서버다. JWT의 `scope` 클레임으로 권한을 판단한�
 ## 10. 관측
 
 - 상태 확인: `/actuator/health` (DB 연결 포함)
-- 지표(Micrometer): `bpp.load.records`(태그 `source`, `feed`, `outcome`), `bpp.load.reconciliation.failures`, `bpp.job.duration`(태그 `type`, `status`), `bpp.close.duration`
+- 지표(Micrometer): `bpp.load.records`(태그 `source`, `feed`, `outcome`), `bpp.load.reconciliation.failures`, `bpp.job.duration`(태그 `type`, `status`), `bpp.close.duration`(태그 `status`)
 - 추적: OpenTelemetry. 적재 배치 ID와 작업 ID를 스팬 속성과 로그 MDC에 넣는다.
-- 감사 로그: 버전 확정, 버전 삭제, 월 마감, 적재 실행을 `audit_log`에 남긴다. 계획 버전은 `entity_type` `plan_version`, `action` `PLAN_VERSION_CONFIRMED`(`detail`: `code`, `fxRateSetId`)와 `PLAN_VERSION_DELETED`(`detail`: `code`)이고 변경과 같은 트랜잭션에서 쓴다. 적재는 `entity_type` `load_batch`, `action` `LOAD_BATCH_FINISHED`이고 형식은 `docs/05-integration-batch.md` 4절의 "기록".
+- 감사 로그: 버전 확정, 버전 삭제, 월 마감, 적재 실행을 `audit_log`에 남긴다. 계획 버전은 `entity_type` `plan_version`, `action` `PLAN_VERSION_CONFIRMED`(`detail`: `code`, `fxRateSetId`)와 `PLAN_VERSION_DELETED`(`detail`: `code`)이고 변경과 같은 트랜잭션에서 쓴다. 적재는 `entity_type` `load_batch`, `action` `LOAD_BATCH_FINISHED`이고 형식은 `docs/05-integration-batch.md` 4절의 "기록". 월 마감은 `entity_type` `period_close`, `action` `PERIOD_CLOSED`, `entity_id` 월(`2027-01`)이고 `CLOSED` 전환과 같은 트랜잭션에서 쓴다(`detail`은 `docs/05-integration-batch.md` 5절).
 
 ## 11. 기술 기준선
 

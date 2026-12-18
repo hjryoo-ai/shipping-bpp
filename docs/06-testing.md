@@ -38,6 +38,12 @@
 | `OpenApiContract` | 응답 JSON과 계약 비교(5절) |
 | `ProblemMatchers.problem(status, code)` | 오류 응답의 상태, `application/problem+json`, `type`, `code`, `Problem` 스키마를 한 번에 확인 |
 
+실패와 경합은 컨텍스트를 바꾸지 않고 DB에서 만든다(M5).
+
+- 실패 주입: 테스트가 SQL로 삽입을 거부하는 트리거를 만들고 `finally`에서 반드시 지운다(`MonthEndCloseJobTests`). 테스트마다 비우는 것은 데이터뿐이라 스키마 객체를 남기면 다른 테스트가 깨진다.
+- 경합: 테스트가 자기 연결에서 잠금을 잡거나 커밋하지 않은 줄을 넣고, `pg_stat_activity`에서 애플리케이션의 문장이 잠금을 기다리는 것을 확인한 뒤 놓는다. 잠금은 `finally`에서 되돌린다.
+- `202`를 받은 테스트는 작업이 끝날 때까지 기다린다(`JobAwaiter`). 도는 작업이 다음 테스트의 `TRUNCATE`와 교착할 수 있다.
+
 ## 3. 골든 데이터
 
 `src/test/resources/fixtures/golden-2027-01.sql`이다. 항로 2개, 2027년 1월, 계획 버전 `FY2027-BUDGET-V1`, 환율 KRW 0.0007과 EUR 1.1. 모든 이름과 수치는 가상이다.
