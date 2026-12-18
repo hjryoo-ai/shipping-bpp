@@ -35,3 +35,14 @@
 ## 변경 기록
 
 (M0에서 기준선을 바꾸면 날짜, 바꾼 항목, 이유를 여기에 적는다.)
+
+### 2026-12-18 Spring Batch 스타터를 JDBC 스타터로 교체 (M3)
+
+| 항목 | 이전 | 이후 |
+| --- | --- | --- |
+| 운영 의존성 | `spring-boot-starter-batch` | `spring-boot-starter-batch-jdbc` |
+| 테스트 의존성 | `spring-boot-starter-batch-test` | `spring-boot-starter-batch-jdbc-test` |
+
+- 이유: Spring Boot 4의 `spring-boot-starter-batch`에는 JDBC 잡 저장소가 없다. `docs/03-database.md` 6절의 방식(메타 테이블을 Flyway로 만들고 `spring.batch.jdbc.initialize-schema=never`)은 JDBC 저장소(`JdbcDefaultBatchConfiguration`)가 전제다. JDBC 저장소의 자동 구성(`BatchJdbcAutoConfiguration`)과 `spring.batch.jdbc.*` 속성은 `spring-boot-batch-jdbc` 모듈에 있고, 이 모듈은 `spring-boot-starter-batch-jdbc`가 가져온다.
+- 확인한 근거: Spring Boot 4.2.0 참조 문서의 스타터 표(`reference/using/build-systems.html`)에 `spring-boot-starter-batch-jdbc`("Starter for using Spring Batch with JDBC")와 `spring-boot-starter-batch-jdbc-test`가 있다. Maven Central에 두 아티팩트의 4.2.0이 있다. `spring-boot-starter-batch-jdbc-4.2.0.pom`은 `spring-boot-starter-batch`, `spring-boot-starter-jdbc`, `spring-boot-batch-jdbc`에 의존한다. Spring Batch 버전은 Spring Boot가 관리한다(6.1.0).
+- 그 밖의 라이브러리는 더하지 않았다.

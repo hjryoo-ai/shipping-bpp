@@ -20,6 +20,10 @@ class FlywayMigrationTests {
             "actual_line", "period_close", "close_variance", "close_kpi",
             "load_batch", "stg_record", "feed_cursor");
 
+    private static final List<String> BATCH_TABLES = List.of(
+            "batch_job_instance", "batch_job_execution", "batch_job_execution_params",
+            "batch_job_execution_context", "batch_step_execution", "batch_step_execution_context");
+
     @Autowired
     JdbcClient jdbc;
 
@@ -33,7 +37,7 @@ class FlywayMigrationTests {
     }
 
     @Test
-    void appliesTheBaselineMigration() {
+    void appliesTheMigrationsInOrder() {
         List<String> applied = jdbc.sql("""
                         select script from flyway_schema_history
                         where success and version is not null
@@ -42,12 +46,43 @@ class FlywayMigrationTests {
                 .query(String.class)
                 .list();
 
-        assertThat(applied).containsExactly("V1__baseline.sql");
+        assertThat(applied).containsExactly(
+                "V1__baseline.sql", "V2__spring_batch_metadata.sql", "V3__load_batch_single_active.sql");
     }
 
     @Test
     void createsTheTwentyOneBaselineTables() {
-        List<String> tables = jdbc.sql("""
+        List<String> tables = tables();
+
+        assertThat(tables).containsAll(BASELINE_TABLES);
+        assertThat(BASELINE_TABLES).hasSize(21);
+    }
+
+    /** V2 is the Spring Batch schema for PostgreSQL, copied unchanged from spring-batch-core. */
+    @Test
+    void createsTheSpringBatchMetadataTables() {
+        assertThat(tables()).containsAll(BATCH_TABLES);
+        assertThat(tables()).hasSize(BASELINE_TABLES.size() + BATCH_TABLES.size());
+    }
+
+    @Test
+    void v2IsTheSchemaShippedInSpringBatchCore() throws Exception {
+        String shipped;
+        try (var in = org.springframework.batch.core.job.Job.class
+                .getResourceAsStream("/org/springframework/batch/core/schema-postgresql.sql")) {
+            assertThat(in).as("schema-postgresql.sql in spring-batch-core").isNotNull();
+            shipped = new String(in.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
+        }
+        String migration;
+        try (var in = getClass().getResourceAsStream("/db/migration/V2__spring_batch_metadata.sql")) {
+            migration = new String(in.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
+        }
+
+        assertThat(migration).isEqualTo(shipped);
+    }
+
+    private List<String> tables() {
+        return jdbc.sql("""
                         select table_name from information_schema.tables
                         where table_schema = current_schema()
                           and table_type = 'BASE TABLE'
@@ -55,8 +90,6 @@ class FlywayMigrationTests {
                         """)
                 .query(String.class)
                 .list();
-
-        assertThat(tables).hasSize(21).containsExactlyInAnyOrderElementsOf(BASELINE_TABLES);
     }
 
     @Test

@@ -31,7 +31,7 @@
 | 도구 | 쓰임 |
 | --- | --- |
 | `@IntegrationTest` | API·모듈 통합 테스트의 유일한 구성. `@SpringBootTest` + MockMvc + `TestcontainersConfiguration` + `test` 프로필. 이것만 붙이면 컨텍스트 하나를 공유한다. `@MockitoBean`, `@TestPropertySource`, `@DirtiesContext`, 추가 `@Import`를 붙이지 않는다 |
-| `ResetTestStateExtension` | `@IntegrationTest`가 등록. 테스트마다 업무 테이블을 `TRUNCATE ... RESTART IDENTITY CASCADE`로 비우고(`account`, `flyway_schema_history` 제외) `TestClock`을 되돌린다 |
+| `ResetTestStateExtension` | `@IntegrationTest`가 등록. 테스트마다 업무 테이블과 Spring Batch 메타 테이블을 `TRUNCATE ... RESTART IDENTITY CASCADE`로 비우고(`account`, `flyway_schema_history` 제외) `TestClock`을 되돌리고, `test` 프로필의 파일 모드 수신 폴더(`build/test-inbox/<원천>`)를 비운다 |
 | `TestClock` | 애플리케이션의 `Clock`을 대신한다. 기본 `2027-02-03T01:00:00Z`. `set`, `advance`로 옮긴다 |
 | `TestJwts` | `scopes("bpp.read")`는 MockMvc 요청에 JWT를 넣는다. `bearer(sub, scope...)`는 `test` 프로필에서만 통하는 실제 서명 토큰 |
 | `JobAwaiter` | 작업이 끝날 때까지 10ms 간격으로 확인한다(기본 10초 제한) |
@@ -43,6 +43,8 @@
 `src/test/resources/fixtures/golden-2027-01.sql`이다. 항로 2개, 2027년 1월, 계획 버전 `FY2027-BUDGET-V1`, 환율 KRW 0.0007과 EUR 1.1. 모든 이름과 수치는 가상이다.
 
 같은 실적이 파일 모드 적재용으로도 있다: `src/test/resources/fixtures/inbox/<원천>/actuals/`.
+
+적재 테스트는 이 픽스처를 직접 수신 폴더로 쓰지 않는다(처리한 파일이 `done/`으로 옮겨진다). `application-test.yaml`이 `ops`, `cargo`, `finance`를 파일 모드로 두고 수신 폴더를 `build/test-inbox/<원천>`에 고정하며, 테스트가 픽스처를 그 폴더로 복사한다(`integration.LoadTestData`). `market`과 `crm`은 `disabled`다(꺼진 원천의 응답을 `MARKET`으로 확인한다). 테스트마다 속성을 바꿔 컨텍스트를 늘리지 않는다.
 
 | 파일 | 건수 | `valueTotal` |
 | --- | --- | --- |

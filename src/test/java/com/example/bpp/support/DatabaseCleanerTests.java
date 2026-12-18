@@ -50,6 +50,22 @@ class DatabaseCleanerTests {
                 .isEqualTo(1L);
     }
 
+    @Test
+    void emptiesTheSpringBatchMetadataTablesToo() {
+        jdbc.sql("insert into batch_job_instance (job_instance_id, version, job_name, job_key) values (1, 0, 'loadJob', 'k')")
+                .update();
+        jdbc.sql("""
+                        insert into batch_job_execution (job_execution_id, version, job_instance_id, create_time, status)
+                        values (1, 0, 1, now(), 'COMPLETED')
+                        """)
+                .update();
+
+        cleaner.truncateBusinessTables();
+
+        assertThat(count("batch_job_instance")).isZero();
+        assertThat(count("batch_job_execution")).isZero();
+    }
+
     private long count(String table) {
         return jdbc.sql("select count(*) from " + table).query(Long.class).single();
     }

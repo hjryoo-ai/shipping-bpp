@@ -19,6 +19,16 @@ spring:
     open-in-view: false
     hibernate:
       ddl-auto: validate
+  # Spring Batch runs only the load job, started by integration code (never at startup). Its metadata
+  # tables come from Flyway (V2__spring_batch_metadata.sql). Names checked against the configuration
+  # metadata of spring-boot-batch-4.2.0 and spring-boot-batch-jdbc-4.2.0.
+  # See docs/03-database.md section 6 and docs/05-integration-batch.md section 4.
+  batch:
+    job:
+      enabled: false
+    jdbc:
+      initialize-schema: never
+      isolation-level-for-create: read-committed
 
 # Every bpp.* property is bound to com.example.bpp.platform.BppProperties and validated at startup.
 # The values below are the defaults; see docs/01-architecture.md section 9.
@@ -31,7 +41,8 @@ bpp:
     optimizer:
       mode: greedy
 
-# Log correlation: trace and span ids, plus the job id that JobService puts in the MDC (key jobId).
+# Log correlation: trace and span ids, the job id that JobService puts in the MDC (key jobId) and the
+# load batch id of the integration module (key loadBatchId).
 logging:
   pattern:
-    correlation: "[%X{traceId:-},%X{spanId:-},%X{jobId:-}] "
+    correlation: "[%X{traceId:-},%X{spanId:-},%X{jobId:-},%X{loadBatchId:-}] "

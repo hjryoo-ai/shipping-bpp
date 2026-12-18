@@ -14,3 +14,19 @@ management:
     export:
       otlp:
         enabled: false
+
+# File-mode sources for load tests. The inbox folders are emptied before each test
+# (ResetTestStateExtension); tests copy fixtures into them, never the fixture folders themselves.
+# MARKET and CRM stay disabled: the disabled-source answer is tested with MARKET.
+bpp:
+  integration:
+    sources:
+      ops:
+        mode: file
+        inbox-dir: build/test-inbox/ops
+      cargo:
+        mode: file
+        inbox-dir: build/test-inbox/cargo
+      finance:
+        mode: file
+        inbox-dir: build/test-inbox/finance

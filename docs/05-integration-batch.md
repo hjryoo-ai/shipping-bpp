@@ -88,16 +88,24 @@
 public interface SourceFeedClient {
     SourceSystem source();
     Set<Feed> feeds();
-    FeedPage fetch(Feed feed, String cursor);
+    boolean usesCursor();
+    Optional<FeedPage> fetch(Feed feed, String cursor);
+    void complete(Feed feed, FeedPage page, LoadStatus status);
 }
 
-public record FeedPage(List<String> rawRecords, FeedControl control, String nextCursor) {}
+public record FeedPage(List<String> rawRecords, FeedControl control, String nextCursor, String origin) {}
 public record FeedControl(int recordCount, BigDecimal valueTotal) {}
 ```
 
-- `rawRecords`는 레코드별 JSON 문자열이다. 파싱은 스테이징 뒤에 한다. 형식이 깨진 레코드도 원본은 남는다.
+- `rawRecords`는 레코드별 JSON 문자열이다. 업무 `record`로의 변환은 스테이징 뒤에 한다. 형식이 깨진 레코드도 원본은 남는다(4절 "스테이징").
 - `cursor`는 직전 성공 적재가 남긴 값이다(`feed_cursor`). 처음에는 `null`.
-- 구현은 `bpp.integration.sources.<source>.mode`로 고른다.
+- `fetch`는 받을 것이 없으면 빈 `Optional`이다. 이때는 배치를 만들지 않는다.
+- `usesCursor`는 커서로 페이지를 넘기는지다(파일 `false`, HTTP `true`). 적재가 다음 페이지를 받을지 정할 때 쓴다(4절 "적재 한 번의 범위").
+- `control`은 대조값을 읽을 수 없으면 `null`이다. 그 배치는 대사 실패(`RECON_FAILED`)가 된다.
+- `origin`은 페이지가 어디서 왔는지 사람이 읽을 수 있는 설명이다(파일 이름, 요청 주소). 로그에만 쓴다.
+- `complete`는 페이지 하나의 배치가 끝난 뒤(`APPLIED`, `RECON_FAILED`, `FAILED`) 한 번 부른다. 파일 모드는 여기서 파일을 옮긴다. HTTP 모드는 할 일이 없다(커서는 적재 작업이 저장한다).
+- 구현은 `bpp.integration.sources.<source>.mode`로 고른다. `disabled`인 원천에는 구현이 없다.
+- 2026-12-18(M3): `fetch`의 반환을 `Optional`로 바꾸고 `usesCursor`, `complete`, `origin`을 더했다. 파일 모드가 처리 결과에 따라 파일을 옮기려면 결과를 어댑터에 알릴 길이 있어야 하고, 파일이 없는 경우를 배치 없이 끝내야 하기 때문이다.
 
 ### 파일 모드 (`file`)
 
@@ -116,6 +124,11 @@ public record FeedControl(int recordCount, BigDecimal valueTotal) {}
 - 파일 하나가 적재 배치 하나다. 파일 이름 오름차순으로 한 번에 하나씩 처리한다.
 - `.ctl.json`이 없는 `.jsonl`은 아직 쓰는 중으로 보고 건너뛴다.
 - 커서는 쓰지 않는다. 처리한 파일을 `done/`이나 `failed/`로 옮기는 것이 진행 표시다.
+- 원천의 `inbox-dir` 아래에 피드 폴더가 있다. 예: `bpp.integration.sources.cargo.inbox-dir=/var/bpp/inbox/cargo`이면 실적 파일은 `/var/bpp/inbox/cargo/actuals/`.
+- `fetch` 한 번이 파일 하나를 읽는다. 처리할 파일이 없으면(폴더가 없거나 `.ctl.json`이 있는 `.jsonl`이 없음) 빈 결과다.
+- `.jsonl`은 UTF-8로 읽는다(잘못된 바이트는 U+FFFD로 바뀌고, 그 줄은 형식이 깨진 레코드가 된다). 줄 끝의 `\r`은 뗀다. 공백뿐인 줄은 레코드가 아니다.
+- `.ctl.json`이 대조값 형식(2절)으로 읽히지 않으면 `control`은 `null`이다.
+- `complete`: `APPLIED`면 `.jsonl`과 `.ctl.json`을 `done/`으로, `RECON_FAILED`나 `FAILED`면 `failed/`로 옮긴다. 같은 이름의 파일이 이미 있으면 덮어쓴다. 프로세스가 배치 도중에 죽으면 `complete`가 불리지 않으므로 파일은 제자리에 남고 다음 적재가 다시 읽는다.
 
 ### HTTP 모드 (`http`)
 
@@ -132,6 +145,12 @@ GET {base-url}/feeds/{feed}?cursor={cursor}
 - 5xx와 입출력 오류만 최대 3회 다시 시도한다. 간격은 1초, 2초, 4초. 4xx는 다시 시도하지 않는다.
 - 재시도는 Spring Framework 7에 내장된 재시도 지원을 먼저 검토하고, 맞지 않으면 반복문으로 구현한다. 재시도용 라이브러리를 새로 더하지 않는다.
 - 이 응답 형식은 이 프로젝트가 정한 것이다. 실제 원천의 API가 다르면 어댑터 안에서 이 형식으로 바꾼다.
+- 재시도는 Spring Framework 7의 `org.springframework.core.retry.RetryTemplate`으로 한다. `RetryPolicy`의 조건은 `HttpServerErrorException`(5xx)과 `ResourceAccessException`(입출력 오류, 제한 시간 초과 포함)이고, 대기는 `ExponentialBackOff`(처음 1초, 배수 2, 최대 재시도 3회)다. 대기 전략(`BackOff`)은 생성자로 받아 테스트가 실제로 기다리지 않게 바꿔 끼운다.
+- 재시도를 다 써도 실패하거나 4xx이거나 응답 본문이 이 형식이 아니면 `fetch`가 예외를 던진다. 배치는 만들어지지 않고 적재 작업이 `FAILED`가 된다(4절).
+- `{feed}`는 피드 이름 그대로다(`ACTUALS`). `cursor`가 `null`이면 쿼리 파라미터를 보내지 않는다.
+- `nextCursor`가 200자를 넘으면(`feed_cursor.cursor_value`) 형식 오류다.
+- `fetch` 한 번이 페이지 하나다. `records`가 비어 있으면 빈 결과로 보고 배치를 만들지 않는다(그 응답의 `nextCursor`도 저장하지 않는다).
+- `records`의 각 항목은 JSON 문자열로 다시 써서 `rawRecords`로 넘긴다. `control`이 없거나 형식이 다르면 `null`이다.
 
 ## 4. 적재 절차
 
@@ -165,6 +184,76 @@ sequenceDiagram
 배치 상태: `RECEIVING` → `STAGED` → `APPLIED`. 실패하면 `RECON_FAILED`(대사 불일치) 또는 `FAILED`(그 밖의 오류).
 
 **재시작 뒤 정리.** 애플리케이션이 시작할 때 `RECEIVING`이나 `STAGED`로 남은 배치는 앞 프로세스의 것이고 이어서 끝낼 주체가 없다. `integration` 모듈이 시작할 때 이 배치를 모두 `FAILED`로 바꾸고 `finished_at`을 정리한 시각으로 둔다(`docs/01-architecture.md` 5절의 표). 커서는 저장하지 않는다(INV-L6). 파일 모드에서는 그 파일이 `done/`이나 `failed/`로 옮겨지지 않았으므로 다음 적재가 새 배치로 다시 읽고, 이미 반영된 레코드는 INV-A1에 따라 `SKIPPED`가 된다(INV-L5). 이 정리가 없으면 남은 배치가 INV-L2(동시 적재 거부)와 INV-C4(마감 선행 조건)를 영원히 막는다.
+
+### 구현 결정 (M3)
+
+문서의 다른 규칙에서 바로 나오지 않아 M3에서 정한 것이다.
+
+**적재 한 번의 범위.** 적재 요청 하나(또는 정기 실행 하나)는 작업(`JobType.LOAD`) 하나이고, 그 안에서 피드를 순서대로 처리한다. 피드마다 `fetch`가 빈 결과를 줄 때까지 페이지를 하나씩 받아 페이지 하나를 배치 하나로 끝까지 처리한다. 파일 모드(`usesCursor` = `false`)에서는 준비된 파일을 이름 오름차순으로 모두 처리한다(`complete`가 파일을 옮기므로 끝이 있다). HTTP 모드(`usesCursor` = `true`)에서는 `APPLIED`가 된 페이지의 `nextCursor`가 `null`이 아니고 이번에 보낸 커서와 다를 때만 그 커서로 다음 페이지를 받고, `records`가 비면 멈춘다. 배치가 `APPLIED`가 아니면(`RECON_FAILED`, `FAILED`) 그 자리에서 멈추고 남은 페이지와 피드는 다음 적재로 넘긴다. 항차가 대사에 실패했는데 그 항차를 가리키는 실적을 반영하지 않기 위해서다.
+
+**작업 결과.** 작업 본문은 끝까지 돌면 `SUCCEEDED`이고 `result`는 `{"loadBatchIds": [3, 4]}`(만든 배치 ID, 만든 순서. 처리할 것이 없었으면 빈 배열)다. `RECON_FAILED`는 업무상 결과이므로 작업은 `SUCCEEDED`이고, 배치의 상태는 `GET /integration/loads/{loadBatchId}`로 본다. 수신 실패(재시도 소진, 4xx, 형식 오류)와 배치 `FAILED`는 작업 `FAILED`이고 `errorMessage`에 배치 ID와 사유를 적는다(`Load batch 7 failed: 2 record(s) could not be applied`).
+
+**Spring Batch 잡.** 배치 하나가 잡 실행 하나다. 잡 이름은 `loadJob`, 식별 파라미터는 `loadBatchId` 하나다(배치 ID는 유일하므로 같은 잡 인스턴스가 두 번 생기지 않는다). 잡은 실행마다 새 스텝 객체로 만들어 `JobOperator.start(Job, JobParameters)`로 작업 스레드에서 동기 실행한다. 스텝은 셋이다.
+
+1. `stage`(태스크릿): 받은 원본을 스테이징하고 배치를 `STAGED`로 바꾼다. 한 트랜잭션이다.
+2. `reconcile`(태스크릿): 대사한다. 맞지 않으면 스텝의 종료 상태를 `RECON_FAILED`로 두고, 흐름 전이로 잡을 끝낸다. `apply`는 실행되지 않는다. 대사는 `stage`가 메모리에 남긴 정확한 값으로 한다(저장된 합계는 반올림될 수 있다).
+3. `apply`(청크, 크기 `bpp.integration.chunk-size`): 반영한다.
+
+배치 행은 잡을 시작하기 전에 `RECEIVING`으로 따로 커밋한다(잡 파라미터에 ID가 필요하다). 잡이 끝나면 작업이 결과를 보고 배치를 마무리한다(`APPLIED`, `RECON_FAILED` 또는 `FAILED`와 `finished_at`, `APPLIED`면 커서, 감사 로그를 한 트랜잭션으로). 모든 트랜잭션은 애플리케이션의 `transactionManager`(JPA)로 돈다. 잡 저장소도 같은 트랜잭션 관리자를 쓴다. `spring.batch.job.enabled=false`라서 시작할 때 잡이 자동으로 돌지 않는다.
+
+**스테이징 (INV-L3, INV-L4).** 받은 줄마다 다음을 한다. `stg_record`의 열이 모두 `not null`이고 (`load_batch_id`, `source_key`)가 유일하므로 깨진 레코드도 그 안에 담는다.
+
+| 받은 줄 | `source_key` | `source_updated_at` | `payload` | 상태 |
+| --- | --- | --- | --- | --- |
+| JSON 객체이고 `sourceKey`(1~100자 문자열)와 `updatedAt`(시각으로 읽힘)이 있음 | `sourceKey` | `updatedAt` | 그 객체 | `RECEIVED` |
+| JSON 객체가 아님(문법 오류, 배열, 문자열 등) | `#<줄 번호>` | 배치 시작 시각 | 받은 줄 전체를 담은 JSON 문자열 | `REJECTED` `INVALID_PAYLOAD` |
+| JSON 객체지만 `sourceKey`나 `updatedAt`이 없거나 읽히지 않음 | `#<줄 번호>` | 배치 시작 시각 | 그 객체 | `REJECTED` `INVALID_PAYLOAD` |
+
+- 줄 번호는 페이지 안에서 1부터 센다. 원천 키 `#3`이 실제로 있으면 `#3#`처럼 `#`를 덧붙여 겹치지 않게 한다. 사유 상세에 무엇이 잘못됐는지 적는다(원본은 적지 않는다).
+- PostgreSQL `jsonb`는 U+0000을 담지 못한다. U+0000이 든 줄은 형식이 깨진 레코드로 보고 U+0000을 U+FFFD로 바꾼 문자열로 담는다.
+- `RECEIVED`가 될 레코드 가운데 `sourceKey`가 같은 것이 여럿이면 `updatedAt`이 가장 늦은 것만 스테이징한다. 같으면 뒤의 것이다. 버린 레코드는 저장하지 않는다(INV-L3).
+- 스테이징에서는 `sourceKey`와 `updatedAt`만 읽는다. 업무 `record`로의 변환과 필수 값 검사는 반영 스텝이 한다.
+
+**대사 (INV-L1).** 건수와 합계 모두 받은 원본 전체로 한다(중복 제거와 거부 전).
+
+- 받은 건수는 `rawRecords`의 수(파일 모드에서는 공백뿐인 줄을 뺀 줄 수)다. `receivedCount`에 저장한다.
+- 합계는 `ACTUALS`의 `value`, `FX_RATES`의 `rateToUsd`가 계약의 `Decimal` 형식 문자열일 때 그 값의 합이다. 값이 없거나 `null`(삭제 레코드), 숫자 타입, 형식이 다른 문자열, JSON 객체가 아닌 줄은 0으로 센다. 원천이 그 값을 합계에 넣었다면 대사가 실패해 드러난다. `stagedTotal`에 저장한다.
+- `VOYAGES`는 건수만 본다. 대조값의 `valueTotal`은 저장만 하고 비교하지 않는다.
+- `ACTUALS`, `FX_RATES`에서 대조값이 없거나(`control`이 `null`) `valueTotal`이 `null`이면 대사 실패다.
+- 비교는 `compareTo`로 정확히 한다. `control_total`과 `staged_total` 열은 `numeric(19,4)`라 저장할 때 소수 4자리로 반올림될 수 있지만(환율 합계), 비교는 저장 전의 값으로 한다. 응답에서는 저장된 값을 뒤의 0을 떼고 쓴다(`"16843800"`).
+- 대사가 실패하면 배치는 `RECON_FAILED`, `finished_at`이 정해지고, 반영 API는 한 번도 불리지 않는다. 스테이징 레코드는 `RECEIVED`(스테이징에서 거부된 것은 `REJECTED`)로 남는다.
+
+**반영 (INV-L4, INV-L5).** 반영 스텝은 배치가 `STAGED`일 때 그 배치의 `RECEIVED` 레코드만 `id` 오름차순으로, 직전에 읽은 `id`보다 큰 것을 청크 크기만큼씩 읽는다(키 기준 읽기. 처리하면서 상태가 바뀌므로 오프셋을 쓰지 않는다).
+
+- 레코드마다 `payload`를 애플리케이션의 `JsonMapper`로 업무 `record`로 바꾼다. 모르는 필드는 무시한다. 바꿀 수 없으면 `REJECTED` `INVALID_PAYLOAD`(상세는 어느 필드가 왜 안 읽혔는지)다.
+- 바꾼 `record`를 반영 API에 넘기고 결과(`APPLIED`, `SKIPPED`, `REJECTED`와 사유·상세)를 `stg_record`에 남긴다. 청크가 끝날 때 배치의 건수(`appliedCount`, `skippedCount`, `rejectedCount`)를 더한다. 같은 트랜잭션이다. 스테이징에서 거부된 레코드는 `stage` 스텝이 `rejectedCount`에 넣는다. 그래서 `appliedCount + skippedCount + rejectedCount`는 스테이징된 레코드 수이고, 중복이 있으면 `receivedCount`보다 작다.
+- 반영 API가 예상 밖의 예외를 던지면(savepoint는 이미 되돌려졌다) 그 레코드는 `RECEIVED`로 남기고 로그에 `sourceKey`와 예외 종류만 남긴 뒤 다음 레코드를 계속한다. 반영 스텝이 끝났을 때 `RECEIVED`가 하나라도 남아 있으면 배치는 `FAILED`이고 커서를 저장하지 않는다. 다시 적재하면 같은 레코드를 새 배치로 받고, 이미 반영된 레코드는 `SKIPPED`가 된다(INV-L5).
+- 반영 스텝 자체가 실패하면(우리 쪽 SQL 오류 등) 그 청크는 되돌려지고 배치는 `FAILED`다.
+
+**동시 실행 (INV-L2).** 제출할 때 (원천, 피드) 점유를 메모리에서 원자적으로 잡는다(`ConcurrentHashMap`). 인스턴스가 하나라는 가정 위의 판정이다.
+
+- 점유는 작업을 `job`에 `QUEUED`로 쓰기 전에 잡고, 작업 본문이 끝날 때 놓는다. 그래서 아직 시작하지 않은(`QUEUED`) 적재도 진행 중이다. 점유하지 못하면 `409 load-in-progress`다.
+- 제출 트랜잭션이 롤백되면(작업이 생기지 않으면) 점유를 바로 놓는다. 점유한 작업이 이미 끝났는데(`SUCCEEDED`/`FAILED`) 점유가 남아 있으면(작업이 시작되지 못한 경우) 다음 요청이 가져간다.
+- 정기 실행은 원천의 모든 피드를 한꺼번에 점유한다. 하나라도 점유돼 있으면 그 회차는 건너뛰고 경고 로그를 남긴다.
+- DB는 부분 유일 인덱스 `uq_load_batch_active`로 같은 (원천, 피드)의 `RECEIVING`/`STAGED` 배치를 하나로 막는다(V3).
+
+**요청의 검증 (`POST /integration/loads`).** 검증 순서는 형식, 조합, 설정이다. 모두 `400 validation-failed`다.
+
+| 경우 | `pointer` | 메시지 |
+| --- | --- | --- |
+| `source`나 `feed`가 없거나 목록에 없는 값 | 그 필드 | 형식 오류 메시지 |
+| 1절의 표에 없는 조합(`CRM`의 모든 피드, `OPS`의 `FX_RATES` 등) | `feed` | `CRM does not send VOYAGES` |
+| 원천의 `mode`가 `disabled` | `source` | `Source MARKET is disabled` |
+
+**정기 실행.** `bpp.integration.sources.<source>.cron`이 있는 원천마다 cron 작업을 하나 등록한다(`@EnableScheduling` + `SchedulingConfigurer`). 회차마다 그 원천의 피드 전체(1절 표의 순서: `VOYAGES` 다음 `ACTUALS`)를 작업 하나로 제출한다. 요청자는 `scheduler`다. 원천마다 작업이 따로이므로 작업 실행기의 가상 스레드에서 동시에 돈다. `disabled`인 원천은 cron이 있어도 등록하지 않는다.
+
+**기록.**
+
+- 로그 MDC: 작업 ID(`jobId`, 작업 실행기가 넣음)와 배치 ID(`loadBatchId`). 원본 페이로드는 로그에 남기지 않는다. 거부와 예외는 `sourceKey`, 사유, 예외 종류만 남긴다.
+- 지표: `bpp.load.records`(태그 `source`, `feed`, `outcome` = `APPLIED`, `SKIPPED`, `REJECTED`. 스테이징에서 거부된 것 포함), `bpp.load.reconciliation.failures`(태그 `source`, `feed`).
+- 감사 로그: 배치가 끝날 때(`APPLIED`, `RECON_FAILED`, `FAILED`) 그 상태 변경과 같은 트랜잭션에서 `entity_type` `load_batch`, `action` `LOAD_BATCH_FINISHED`, `entity_id` 배치 ID, `actor` 작업 요청자, `detail`에 `source`, `feed`, `status`, `jobId`, 네 건수를 남긴다.
+
+**공개 타입.** `integration`은 다른 모듈에 공개하는 타입이 없다(업무 모듈은 `integration`을 모른다). 포트와 어댑터, 서비스는 모두 `internal` 아래에 있다.
 
 ### 규칙
 

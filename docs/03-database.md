@@ -1,6 +1,6 @@
 # 03. 데이터베이스
 
-스키마의 기준은 `src/main/resources/db/migration/V1__baseline.sql`이다. 이 문서는 그 파일을 읽는 방법과 지켜야 할 규칙을 설명한다. 둘이 어긋나면 SQL 파일이 맞고 이 문서를 고친다.
+스키마의 기준은 `src/main/resources/db/migration`의 마이그레이션이다. 업무 테이블은 `V1__baseline.sql`, Spring Batch 메타 테이블은 `V2__spring_batch_metadata.sql`, 적재 배치의 동시 실행 방지 인덱스는 `V3__load_batch_single_active.sql`에 있다. 이 문서는 그 파일을 읽는 방법과 지켜야 할 규칙을 설명한다. 둘이 어긋나면 SQL 파일이 맞고 이 문서를 고친다.
 
 `V1__baseline.sql`, 골든 데이터, 기준 SQL 두 개는 PostgreSQL 19.0 엔진(PGlite, 인프로세스 빌드)에서 실행해 확인했다. 서버로 띄운 PostgreSQL 19.0(`postgres:19` 이미지)에서도 M0에서 Flyway 적용을 확인했다(`FlywayMigrationTests`).
 
@@ -40,6 +40,8 @@
 | integration | `stg_record` | 받은 원본 레코드 하나 | (`load_batch_id`, `source_key`) |
 | integration | `feed_cursor` | 원천과 피드별 마지막 커서 | (`source_system`, `feed`) |
 
+Spring Batch의 메타 테이블 6개(`batch_job_instance`, `batch_job_execution`, `batch_job_execution_params`, `batch_job_execution_context`, `batch_step_execution`, `batch_step_execution_context`)와 시퀀스 3개는 `integration`의 적재 잡이 쓰는 잡 저장소다. 애플리케이션 코드는 이 테이블을 직접 읽거나 쓰지 않고, Spring Batch의 `JobRepository`만 쓴다.
+
 ```mermaid
 erDiagram
     FX_RATE_SET ||--o{ FX_RATE : has
@@ -78,6 +80,7 @@ erDiagram
 | 마감 상태와 마감 정보의 일치 | `ck_period_close_closed` |
 | 전체 범위 지표의 유일성 | `uq_close_kpi` (`unique nulls not distinct`) |
 | 거부된 레코드에는 사유가 있음 | `ck_stg_record_reject` |
+| INV-L2 같은 (원천, 피드)에 끝나지 않은 적재 배치는 하나 | `uq_load_batch_active` (`status in ('RECEIVING', 'STAGED')`인 줄의 부분 유일 인덱스, V3) |
 
 트리거가 올린 `23514`는 애플리케이션 버그 신호다. 정상 경로에서는 애플리케이션 검증이 먼저 `409`로 응답하므로 트리거까지 가지 않는다. 트리거 오류는 `500`으로 두고 로그에 남긴다.
 
@@ -119,6 +122,10 @@ erDiagram
 - 파일 이름은 `V<번호>__<snake_case 설명>.sql`.
 - M1을 마치기 전까지는 `V1__baseline.sql`을 직접 고칠 수 있다. 그 뒤로는 적용된 파일을 고치지 않고 새 번호의 파일을 추가한다.
 - Spring Batch의 메타 테이블은 손으로 쓰지 않는다. M3에서 의존성으로 받은 `spring-batch-core` jar 안의 `schema-postgresql.sql`을 그대로 복사해 `V2__spring_batch_metadata.sql`로 추가하고, `spring.batch.jdbc.initialize-schema=never`로 둔다.
+    - 2026-12-18(M3): 이 방식은 JDBC 잡 저장소가 전제인데, Spring Boot 4의 `spring-boot-starter-batch`에는 JDBC 저장소가 없다. 그래서 의존성을 `spring-boot-starter-batch-jdbc`(테스트는 `spring-boot-starter-batch-jdbc-test`)로 바꿨다. 근거는 `docs/adr/0002-java-27-spring-boot-4-2.md`의 변경 기록.
+    - V2는 `spring-batch-core-6.1.0.jar`의 `org/springframework/batch/core/schema-postgresql.sql`과 바이트까지 같다. Spring Batch 버전을 올릴 때 스키마가 바뀌면 새 번호의 마이그레이션으로 옮긴다(V2를 고치지 않는다).
+    - 잡 저장소의 생성 트랜잭션 격리 수준은 `spring.batch.jdbc.isolation-level-for-create=read-committed`다. 기본값 `SERIALIZABLE`은 PostgreSQL에서 원천 여러 개가 동시에 잡을 만들 때 직렬화 실패를 낼 수 있다. 적재 잡은 실행마다 식별 파라미터(`loadBatchId`)가 달라 같은 잡 인스턴스를 두 번 만들 일이 없으므로 `READ COMMITTED`로 충분하다.
+- `V3__load_batch_single_active.sql`(M3)은 INV-L2의 2차 방어선인 부분 유일 인덱스 `uq_load_batch_active`를 더한다. 1차 방어선은 제출 시점의 점유(`docs/05-integration-batch.md` 4절)다.
 - 스키마를 바꾸면 이 문서의 표와 ERD를 같은 변경에서 고친다.
 
 ## 7. 인덱스

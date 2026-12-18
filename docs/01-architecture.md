@@ -208,6 +208,7 @@ OAuth2 리소스 서버다. JWT의 `scope` 클레임으로 권한을 판단한�
 | `bpp.integration.sources.<source>.mode` | `file`, `http`, `disabled` | `disabled` |
 | `bpp.integration.sources.<source>.inbox-dir` | 파일 모드의 수신 폴더 | 없음 |
 | `bpp.integration.sources.<source>.base-url` | HTTP 모드의 기준 주소 | 없음 |
+| `bpp.integration.sources.<source>.cron` | 정기 적재의 cron 식(Spring 형식) | 없음(정기 실행 안 함) |
 | `bpp.deployment.optimizer.mode` | `greedy`, `http` | `greedy` |
 | `bpp.deployment.optimizer.base-url` | HTTP 모드의 기준 주소 | 없음 |
 
@@ -226,7 +227,7 @@ OAuth2 리소스 서버다. JWT의 `scope` 클레임으로 권한을 판단한�
 - 상태 확인: `/actuator/health` (DB 연결 포함)
 - 지표(Micrometer): `bpp.load.records`(태그 `source`, `feed`, `outcome`), `bpp.load.reconciliation.failures`, `bpp.job.duration`(태그 `type`, `status`), `bpp.close.duration`
 - 추적: OpenTelemetry. 적재 배치 ID와 작업 ID를 스팬 속성과 로그 MDC에 넣는다.
-- 감사 로그: 버전 확정, 버전 삭제, 월 마감, 적재 실행을 `audit_log`에 남긴다. 계획 버전은 `entity_type` `plan_version`, `action` `PLAN_VERSION_CONFIRMED`(`detail`: `code`, `fxRateSetId`)와 `PLAN_VERSION_DELETED`(`detail`: `code`)이고 변경과 같은 트랜잭션에서 쓴다.
+- 감사 로그: 버전 확정, 버전 삭제, 월 마감, 적재 실행을 `audit_log`에 남긴다. 계획 버전은 `entity_type` `plan_version`, `action` `PLAN_VERSION_CONFIRMED`(`detail`: `code`, `fxRateSetId`)와 `PLAN_VERSION_DELETED`(`detail`: `code`)이고 변경과 같은 트랜잭션에서 쓴다. 적재는 `entity_type` `load_batch`, `action` `LOAD_BATCH_FINISHED`이고 형식은 `docs/05-integration-batch.md` 4절의 "기록".
 
 ## 11. 기술 기준선
 
