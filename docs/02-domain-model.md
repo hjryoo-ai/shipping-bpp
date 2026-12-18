@@ -51,6 +51,12 @@ static String currencyOf(LineValue value) {
 | `Vessel` | IMO 번호(숫자 7자리) | 선명, `capacityCeu`, `ownership`(`OWNED`, `CHARTERED`), `active` | `capacityCeu > 0` |
 | `Trade` | 코드(`^[A-Z0-9-]{2,20}$`) | 이름, 출발·도착 권역, `roundVoyageDays`, `active` | `roundVoyageDays`는 배선 계산에 필요. 없으면 그 항로는 배선 대상에서 제외 |
 | `Port` | UN/LOCODE(`^[A-Z]{2}[A-Z0-9]{3}$`) | 이름 | `POST /ports`로 등록한다. 항차 적재는 항구를 만들지 않는다 |
+
+선박과 항로의 `active`:
+
+- 만들 때는 활성이다. `PUT /vessels/{id}/active`와 `PUT /trades/{id}/active`(M6 이후 추가)로 바꾼다. API로 바꿀 수 있는 속성은 `active` 하나다. 이름, `capacityCeu`, `roundVoyageDays`를 바꾸면 이미 저장된 배선 계획(`capacityCeu = voyages × vessel.capacityCeu`, INV-D1의 일수)과 어긋나므로 수정 API를 두지 않는다.
+- 비활성인 선박과 항로는 배선의 **새 배정**과 **최적화 입력**에서 빠진다(7절 "배선 대상"). 그 밖의 것은 그대로다. 이미 저장된 배정과 그 복사본(INV-P8), 계획 수치(`CAP_CEU` 포함), 항차와 항차 적재, 실적과 실적 반영, 차이와 지표 조회는 `active`를 보지 않는다.
+- 다시 활성으로 바꾸면 곧바로 새로 배정할 수 있다. 같은 값을 다시 보내면 아무것도 바꾸지 않는다.
 | `Account` | 코드 | 유형, 단위, 비용 분류, 정렬 순서 | 아래 10개가 고정. API로 바꾸지 않음 |
 | `FxRateSet` | 코드 | 설명, `locked`, 월별·통화별 `rateToUsd` | **INV-M1** `locked`인 환율표는 바꿀 수 없다 |
 | `FuelPrice` | (월, 연료 등급) | `priceUsdPerTon` | 등급은 `HFO`, `VLSFO`, `MGO`, `LNG` |
@@ -255,7 +261,7 @@ public record BunkerConsumption(BigDecimal tons, FuelGrade grade) implements Bun
 배선 계획의 한 줄은 (버전, 월, 선박, 항로)에 항차 수(`voyages`, 소수 2자리)와 공급 선복(`capacityCeu = voyages × vessel.capacityCeu`)이다.
 
 - **INV-D1** 한 선박의 한 달 사용 일수 `Σ voyages × trade.roundVoyageDays`는 그 달의 일수를 넘지 못한다.
-- **INV-D2** `DRAFT` 버전의 배선 계획만 바꿀 수 있다.
+- **INV-D2** `DRAFT` 버전의 배선 계획만 바꿀 수 있다. 애플리케이션이 먼저 막고(`409 plan-version-not-draft`), DB 트리거(`trg_deployment_assignment_guard`, V4)가 한 번 더 막는다.
 - **INV-D3** 배선 계획을 저장하면 영향받은 (월, 항로)의 `CAP_CEU` 계획 수치를 `Σ capacityCeu`로 다시 쓴다. `planning`의 공개 API를 호출하며 같은 트랜잭션이다.
 
 ### 최적화 포트
@@ -295,7 +301,7 @@ public interface DeploymentOptimizer {
 
 **배정 한 줄.** (버전, 월, 선박, 항로)는 유일하다. `voyages`는 0보다 크고 소수 2자리, 정수 4자리까지다(`numeric(6,2)`). 자리수를 넘으면 반올림하지 않고 거부한다. `capacityCeu = voyages × vessel.capacityCeu`이고 반올림이 없다(소수 2자리 × 정수). 출처는 `PUT`이 `MANUAL`, 최적화가 `OPTIMIZER`다.
 
-**배선 대상.** 활성 선박과, 활성이면서 `roundVoyageDays`가 있는 항로만 새로 배정할 수 있다. `PUT`은 그 밖의 선박과 항로를 `400`으로 거부하고, 최적화 문제에는 처음부터 넣지 않는다. 이미 저장된 배정은 선박이나 항로가 나중에 비활성이 돼도 그대로 둔다.
+**배선 대상.** 활성 선박과, 활성이면서 `roundVoyageDays`가 있는 항로만 새로 배정할 수 있다. `PUT`은 그 밖의 선박과 항로를 `400`으로 거부하고, 최적화 문제에는 처음부터 넣지 않는다. 이미 저장된 배정은 선박이나 항로가 나중에 비활성이 돼도 그대로 둔다. 활성 여부는 `PUT /vessels/{id}/active`와 `PUT /trades/{id}/active`로 바꾼다(M6 이후 추가, 2절). 판정은 배선을 저장하거나 문제를 만드는 시점의 값이다.
 
 **`PUT /plan-versions/{id}/deployment`.**
 
@@ -305,7 +311,7 @@ public interface DeploymentOptimizer {
 - 줄 검사와 `pointer`: 월이 버전의 회계연도 밖(`assignments[i].period`, INV-P2. 배정의 월이 곧 `CAP_CEU` 수치의 월이다), 모르는 선박·비활성 선박(`assignments[i].vesselImoNumber`), 모르는 항로·비활성 항로·`roundVoyageDays`가 없는 항로(`assignments[i].tradeCode`), 항차 수의 범위와 자리수(`assignments[i].voyages`), 같은 (월, 선박, 항로)가 다시 나옴(뒤에 나온 줄의 `assignments[i]`). 모르는 값은 메시지에 되풀이하지 않는다.
 - INV-D1: (월, 선박)마다 `Σ voyages × roundVoyageDays`가 그 달의 일수를 넘으면 그 (월, 선박)의 줄마다 `assignments[i].voyages`에 `INV-D1: vessel 9000012 would sail 36.00 days in 2027-04, which has 30 days`를 담는다. 요청에 나온 월은 통째로 바뀌므로 요청의 줄만 보면 된다.
 
-**INV-D2와 확정의 경합.** 배선을 바꾸는 트랜잭션은 맨 앞에서 `planning`의 공개 API `PlanVersions.lockDraft`로 버전 행을 잠근다(`select ... for update`, 확정·삭제·수치 입력과 같은 잠금). 그래서 확정과 배선 저장은 차례로만 일어나고, 확정된 버전의 배선은 바뀌지 않는다. `deployment_assignment`에는 트리거가 없으므로 이 잠금이 유일한 방어선이다.
+**INV-D2와 확정의 경합.** 배선을 바꾸는 트랜잭션은 맨 앞에서 `planning`의 공개 API `PlanVersions.lockDraft`로 버전 행을 잠근다(`select ... for update`, 확정·삭제·수치 입력과 같은 잠금). 그래서 확정과 배선 저장은 차례로만 일어나고, 확정된 버전의 배선은 바뀌지 않는다. 이 잠금과 상태 검사가 1차 방어선이다. 2차 방어선은 `deployment_assignment`의 트리거 `trg_deployment_assignment_guard`(V4)다. `plan_line_guard`와 같은 방식으로, 확정된 버전의 배정에 대한 삽입·수정·삭제를 SQLSTATE `23514`로 거부한다. 수정은 바꾸기 전과 뒤의 버전을 모두 본다. `DRAFT` 버전의 배선 저장과 최적화 결과 저장, 확정된 버전을 원본으로 한 복사(새 버전은 `DRAFT`), 배정이 있는 `DRAFT` 버전의 삭제(`on delete cascade`), 배정이 있는 버전의 확정은 트리거에 걸리지 않는다(`docs/03-database.md` 3절).
 
 **INV-D3 `CAP_CEU` 재작성.** 같은 트랜잭션에서 `PlanVersions.rewriteCapacity`를 부른다. 대상은 바꿔 쓴 월에서 **바꾸기 전이나 뒤에 배정이 있는** (월, 항로)이고, 값은 새 배정의 `Σ capacityCeu`다.
 

@@ -33,7 +33,7 @@
 | `docs/01-architecture.md` | 모듈, 허용 의존, 패키지, 보안, 오류 응답, 설정 | 필요할 때 |
 | `docs/02-domain-model.md` | 엔터티, 불변 규칙(`INV-…`), 계산식 | 필요할 때 |
 | `docs/03-database.md` | 테이블, DB가 지키는 규칙, 읽기 모델, 마이그레이션 | 필요할 때 |
-| `docs/04-api.md`, `docs/openapi.yaml` | API 규칙과 계약(엔드포인트 35개) | 필요할 때 |
+| `docs/04-api.md`, `docs/openapi.yaml` | API 규칙과 계약(엔드포인트 37개) | 필요할 때 |
 | `docs/05-integration-batch.md` | 수신 계약, 적재 절차, 월 마감, 최적화 연계 | 필요할 때 |
 | `docs/06-testing.md` | 테스트 전략과 골든 값 | 필요할 때 |
 | `docs/07-milestones.md` | M0~M6의 작업과 완료 조건 | 마일스톤마다 |

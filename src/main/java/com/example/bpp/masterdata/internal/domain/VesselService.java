@@ -4,6 +4,7 @@ import com.example.bpp.masterdata.NewVessel;
 import com.example.bpp.masterdata.VesselView;
 import com.example.bpp.masterdata.Vessels;
 import com.example.bpp.masterdata.internal.persistence.VesselRepository;
+import com.example.bpp.shared.NotFoundException;
 import com.example.bpp.shared.ValidationFailedException;
 import java.time.Clock;
 import java.util.List;
@@ -62,6 +63,15 @@ class VesselService implements Vessels {
                 throw duplicate(vessel.imoNumber());
             }
             throw e;
+        }
+    }
+
+    @Override
+    @Transactional
+    public void setActive(long id, boolean active) {
+        Vessel vessel = repository.findByIdForUpdate(id).orElseThrow(() -> new NotFoundException("Vessel", id));
+        if (vessel.changeActive(active, clock.instant())) {
+            repository.flush();
         }
     }
 

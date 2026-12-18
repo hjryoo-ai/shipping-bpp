@@ -6,7 +6,9 @@ import java.util.List;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.ResponseStatus;
@@ -33,5 +35,12 @@ class TradeController {
     @PreAuthorize("hasAuthority('SCOPE_bpp.masterdata.write')")
     public TradeResponse createTrade(@Valid @RequestBody TradeRequest request) {
         return TradeResponse.of(trades.create(request.toNewTrade()));
+    }
+
+    @PutMapping("/{tradeId}/active")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    @PreAuthorize("hasAuthority('SCOPE_bpp.masterdata.write')")
+    public void setTradeActive(@PathVariable long tradeId, @Valid @RequestBody ActiveRequest request) {
+        trades.setActive(tradeId, request.active());
     }
 }

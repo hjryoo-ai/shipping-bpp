@@ -47,7 +47,28 @@ class FlywayMigrationTests {
                 .list();
 
         assertThat(applied).containsExactly(
-                "V1__baseline.sql", "V2__spring_batch_metadata.sql", "V3__load_batch_single_active.sql");
+                "V1__baseline.sql", "V2__spring_batch_metadata.sql", "V3__load_batch_single_active.sql",
+                "V4__deployment_assignment_guard.sql");
+    }
+
+    /** V1 guards plan versions and their lines (INV-P1); V4 guards the deployment plan (INV-D2). */
+    @Test
+    void createsTheConfirmedVersionGuards() {
+        List<String> triggers = jdbc.sql("""
+                        select event_object_table || ' ' || trigger_name || ' ' || action_timing || ' '
+                               || string_agg(event_manipulation, ',' order by event_manipulation)
+                        from information_schema.triggers
+                        where trigger_schema = current_schema() and trigger_name like 'trg\\_%\\_guard'
+                        group by event_object_table, trigger_name, action_timing
+                        order by trigger_name
+                        """)
+                .query(String.class)
+                .list();
+
+        assertThat(triggers).containsExactly(
+                "deployment_assignment trg_deployment_assignment_guard BEFORE DELETE,INSERT,UPDATE",
+                "plan_line trg_plan_line_guard BEFORE DELETE,INSERT,UPDATE",
+                "plan_version trg_plan_version_guard BEFORE DELETE,UPDATE");
     }
 
     @Test

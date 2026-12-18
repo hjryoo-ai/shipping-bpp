@@ -16,6 +16,7 @@
 - `errors`의 `pointer`는 요청 본문의 루트에서 센다. 본문이 객체면 `lines[2].value`, 배열이면 `[2].rateToUsd`, 배열의 항목 자체면 `[2]`, 본문 전체면 `$`.
 - `PUT /fx-rate-sets/{id}/rates`와 `PUT /fuel-prices`는 요청에 담긴 줄만 덮어쓰고 나머지는 둔다. 같은 키(월과 통화, 월과 등급)가 두 번 나오거나, 환율의 통화가 ISO 4217 코드가 아니거나, 저장 자리수(환율 소수 8자리, 연료 단가 소수 2자리)를 넘으면 반올림하지 않고 `400`으로 거부하며 아무것도 저장하지 않는다.
 - 응답에 엔터티를 그대로 내보내지 않는다. `internal/web`의 응답 `record`로 변환한다.
+- `PUT /vessels/{id}/active`와 `PUT /trades/{id}/active`(M6 이후 추가)는 `active` 하나만 바꾸고 `204`다. 선박이나 항로가 없으면 `404`, `active`가 빠졌거나 `null`이거나 JSON 불리언이 아니면 `400`(`pointer` `active`)이다. `0`, `1`, `"false"` 같은 값을 불리언으로 바꿔 읽지 않는다. 같은 값을 다시 보내도 `204`이고 아무것도 바꾸지 않는다(`updated_at`, `row_version`도 그대로). 값이 바뀌면 `updated_at`이 그 시각이 된다. 같은 선박이나 항로에 대한 요청은 행 잠금으로 차례로 처리한다. 이름, `capacityCeu`, `roundVoyageDays` 같은 다른 속성은 바꾸지 않는다(이미 저장된 배선 계획의 공급 선복과 INV-D1의 일수가 어긋나기 때문이다). `active`의 뜻은 `docs/02-domain-model.md` 2절.
 - 본문의 식별자가 없는 자원을 가리키면(`POST /plan-versions`의 `baseVersionId`, `fxRateSetId`) `404`가 아니라 `400 validation-failed`이고 `pointer`는 그 필드다. `404`는 경로가 가리키는 자원이 없을 때만 쓴다.
 - 계획 수치(`Line`)의 금액은 원래 통화 그대로 소수 2자리로 낸다. 통화의 기본 소수 자리가 2보다 크면 그 자리수로 낸다. 수량은 소수 2자리다.
 - `GET /plan-versions/{id}/lines`의 `tradeCode`가 없는 항로면 빈 배열이다(필터이므로 `400`이 아니다).
@@ -58,6 +59,7 @@
 | `GET /voyages`, `GET /voyages/{id}` | `bpp.read` | voyage | M3 |
 | `GET /ports` | `bpp.read` | masterdata | M3 이후 추가 |
 | `POST /ports` | `bpp.masterdata.write` | masterdata | M3 이후 추가 |
+| `PUT /vessels/{id}/active`, `PUT /trades/{id}/active` | `bpp.masterdata.write` | masterdata | M6 이후 추가 |
 | `GET /performance/variance`, `GET /performance/kpis` | `bpp.read` | performance | M4 |
 | `PUT /voyages/{id}/estimate` | `bpp.plan.write` | voyage | M4 |
 | `GET /voyages/{id}/result` | `bpp.read` | performance | M4 |

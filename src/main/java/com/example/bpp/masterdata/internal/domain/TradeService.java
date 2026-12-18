@@ -4,6 +4,7 @@ import com.example.bpp.masterdata.NewTrade;
 import com.example.bpp.masterdata.TradeView;
 import com.example.bpp.masterdata.Trades;
 import com.example.bpp.masterdata.internal.persistence.TradeRepository;
+import com.example.bpp.shared.NotFoundException;
 import com.example.bpp.shared.ValidationFailedException;
 import java.time.Clock;
 import java.util.List;
@@ -65,6 +66,15 @@ class TradeService implements Trades {
                 throw duplicate(trade.code());
             }
             throw e;
+        }
+    }
+
+    @Override
+    @Transactional
+    public void setActive(long id, boolean active) {
+        Trade trade = repository.findByIdForUpdate(id).orElseThrow(() -> new NotFoundException("Trade", id));
+        if (trade.changeActive(active, clock.instant())) {
+            repository.flush();
         }
     }
 

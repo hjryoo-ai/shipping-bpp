@@ -65,6 +65,16 @@ public class Vessel {
         return id;
     }
 
+    /** Sets {@code active}; returns whether it changed. {@code updatedAt} moves only on a change. */
+    boolean changeActive(boolean active, Instant now) {
+        if (this.active == active) {
+            return false;
+        }
+        this.active = active;
+        this.updatedAt = Objects.requireNonNull(now, "now");
+        return true;
+    }
+
     VesselView toView() {
         return new VesselView(id, imoNumber, name, capacityCeu, ownership, active);
     }

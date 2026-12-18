@@ -6,7 +6,9 @@ import java.util.List;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.ResponseStatus;
@@ -33,5 +35,12 @@ class VesselController {
     @PreAuthorize("hasAuthority('SCOPE_bpp.masterdata.write')")
     public VesselResponse createVessel(@Valid @RequestBody VesselRequest request) {
         return VesselResponse.of(vessels.create(request.toNewVessel()));
+    }
+
+    @PutMapping("/{vesselId}/active")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    @PreAuthorize("hasAuthority('SCOPE_bpp.masterdata.write')")
+    public void setVesselActive(@PathVariable long vesselId, @Valid @RequestBody ActiveRequest request) {
+        vessels.setActive(vesselId, request.active());
     }
 }

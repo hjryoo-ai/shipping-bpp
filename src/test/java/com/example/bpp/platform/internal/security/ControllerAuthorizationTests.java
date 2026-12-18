@@ -44,7 +44,7 @@ class ControllerAuthorizationTests {
             }
         }
 
-        assertThat(checked).as("request-mapping methods found").isGreaterThanOrEqualTo(35);
+        assertThat(checked).as("request-mapping methods found").isGreaterThanOrEqualTo(37);
         assertThat(missing).as("methods without @PreAuthorize").isEmpty();
     }
 

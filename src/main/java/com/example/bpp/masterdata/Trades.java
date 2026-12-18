@@ -23,4 +23,14 @@ public interface Trades {
      *     {@code roundVoyageDays} when it is not positive
      */
     TradeView create(NewTrade trade);
+
+    /**
+     * Makes the trade active or inactive. Only {@code active} changes; setting the value it already has
+     * changes nothing. Concurrent calls for the same trade run one after the other (row lock). An inactive
+     * trade cannot be newly deployed and is left out of the optimizer input; nothing stored that refers to
+     * it changes ({@code docs/02-domain-model.md} section 2).
+     *
+     * @throws com.example.bpp.shared.NotFoundException when the trade does not exist
+     */
+    void setActive(long id, boolean active);
 }

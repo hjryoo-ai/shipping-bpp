@@ -59,6 +59,26 @@ paths:
               schema: { $ref: '#/components/schemas/Vessel' }
         default: { $ref: '#/components/responses/Problem' }
 
+  /vessels/{vesselId}/active:
+    parameters:
+      - { $ref: '#/components/parameters/VesselId' }
+    put:
+      tags: [masterdata]
+      operationId: setVesselActive
+      summary: Activate or deactivate a vessel
+      description: |
+        Idempotent. An inactive vessel cannot be newly deployed and is left out of the optimizer input.
+        Stored assignments, plan lines, voyages and actuals that refer to it stay as they are.
+      security: [{ bearerAuth: [bpp.masterdata.write] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ActiveInput' }
+      responses:
+        '204': { description: Saved. }
+        default: { $ref: '#/components/responses/Problem' }
+
   /trades:
     get:
       tags: [masterdata]
@@ -89,6 +109,26 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Trade' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /trades/{tradeId}/active:
+    parameters:
+      - { $ref: '#/components/parameters/TradeId' }
+    put:
+      tags: [masterdata]
+      operationId: setTradeActive
+      summary: Activate or deactivate a trade
+      description: |
+        Idempotent. An inactive trade cannot be newly deployed and is left out of the optimizer input.
+        Stored assignments, plan lines, voyages and actuals that refer to it stay as they are.
+      security: [{ bearerAuth: [bpp.masterdata.write] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ActiveInput' }
+      responses:
+        '204': { description: Saved. }
         default: { $ref: '#/components/responses/Problem' }
 
   /ports:
@@ -687,6 +727,16 @@ components:
       in: path
       required: true
       schema: { type: integer, format: int64 }
+    VesselId:
+      name: vesselId
+      in: path
+      required: true
+      schema: { type: integer, format: int64 }
+    TradeId:
+      name: tradeId
+      in: path
+      required: true
+      schema: { type: integer, format: int64 }
     FromPeriod:
       name: from
       in: query
@@ -801,6 +851,12 @@ components:
         originRegion: { type: string, maxLength: 40 }
         destinationRegion: { type: string, maxLength: 40 }
         roundVoyageDays: { type: [integer, 'null'], minimum: 1 }
+
+    ActiveInput:
+      type: object
+      required: [active]
+      properties:
+        active: { type: boolean }
 
     Port:
       type: object
