@@ -28,13 +28,13 @@
 
 완료 조건:
 
-- [ ] `./gradlew build`가 통과한다.
-- [ ] `./gradlew --version`의 Gradle이 9.8.0 이상이고, 컴파일에 쓰인 툴체인이 Java 27이다.
-- [ ] 소스와 빌드 스크립트 어디에도 `--enable-preview`가 없다.
-- [ ] `ModularityTests`가 8개 모듈을 찾고 `verify()`가 통과한다.
-- [ ] `FlywayMigrationTests`가 `postgres:19` 컨테이너에 `V1__baseline.sql`을 적용하고, 테이블 21개와 계정 10줄을 확인한다.
-- [ ] 요청이 가상 스레드에서 처리된다는 테스트가 있다(`Thread.currentThread().isVirtual()`).
-- [ ] `postgres:19`에서 이미지, JDBC 드라이버, Flyway 중 하나가 동작하지 않으면 조용히 바꾸지 않는다. 멈추고 보고한 뒤 `postgres:18`로 내리고 `docs/adr/0002-java-27-spring-boot-4-2.md`에 기록한다.
+- [x] `./gradlew build`가 통과한다.
+- [x] `./gradlew --version`의 Gradle이 9.8.0 이상이고, 컴파일에 쓰인 툴체인이 Java 27이다.
+- [x] 소스와 빌드 스크립트 어디에도 `--enable-preview`가 없다.
+- [x] `ModularityTests`가 8개 모듈을 찾고 `verify()`가 통과한다.
+- [x] `FlywayMigrationTests`가 `postgres:19` 컨테이너에 `V1__baseline.sql`을 적용하고, 테이블 21개와 계정 10줄을 확인한다.
+- [x] 요청이 가상 스레드에서 처리된다는 테스트가 있다(`Thread.currentThread().isVirtual()`).
+- [x] `postgres:19`에서 이미지, JDBC 드라이버, Flyway 중 하나가 동작하지 않으면 조용히 바꾸지 않는다. 멈추고 보고한 뒤 `postgres:18`로 내리고 `docs/adr/0002-java-27-spring-boot-4-2.md`에 기록한다.
 
 ## M1. 공통 기반과 기준정보
 
@@ -49,12 +49,12 @@
 
 완료 조건:
 
-- [ ] `docs/04-api.md` 3절의 M1 엔드포인트가 모두 동작하고 계약 일치 테스트가 있다.
-- [ ] `Money`와 반올림 규칙의 단위 테스트가 `docs/06-testing.md`의 작은 예시(줄 단위 환산, 음수 반올림)를 포함한다.
-- [ ] 엔드포인트마다 `401`, `403`, 성공의 세 경우를 확인한다.
-- [ ] 오류 응답이 `application/problem+json`이고 `type`, `code`가 `docs/01-architecture.md` 8절과 같다.
-- [ ] INV-M1 테스트가 있다.
-- [ ] 이 마일스톤이 끝나면 `V1__baseline.sql`을 더 이상 고치지 않는다.
+- [x] `docs/04-api.md` 3절의 M1 엔드포인트가 모두 동작하고 계약 일치 테스트가 있다.
+- [x] `Money`와 반올림 규칙의 단위 테스트가 `docs/06-testing.md`의 작은 예시(줄 단위 환산, 음수 반올림)를 포함한다.
+- [x] 엔드포인트마다 `401`, `403`, 성공의 세 경우를 확인한다.
+- [x] 오류 응답이 `application/problem+json`이고 `type`, `code`가 `docs/01-architecture.md` 8절과 같다.
+- [x] INV-M1 테스트가 있다.
+- [x] 이 마일스톤이 끝나면 `V1__baseline.sql`을 더 이상 고치지 않는다.
 
 ## M2. 계획 버전과 수치
 
@@ -68,10 +68,10 @@
 
 완료 조건:
 
-- [ ] INV-P1부터 INV-P8까지 테스트가 있다. INV-P8의 배선 계획 복사는 M6에서 더한다.
-- [ ] INV-P1은 API 수준(`409`)과 DB 트리거 수준(직접 SQL, SQLSTATE `23514`)을 모두 확인한다.
-- [ ] 잘못된 줄이 하나 섞인 일괄 입력 뒤 DB의 줄 수가 그대로다.
-- [ ] 골든 데이터의 계획 수치를 API로 넣고 확정하는 시나리오 테스트가 있다.
+- [x] INV-P1부터 INV-P8까지 테스트가 있다. INV-P8의 배선 계획 복사는 M6에서 더한다.
+- [x] INV-P1은 API 수준(`409`)과 DB 트리거 수준(직접 SQL, SQLSTATE `23514`)을 모두 확인한다.
+- [x] 잘못된 줄이 하나 섞인 일괄 입력 뒤 DB의 줄 수가 그대로다.
+- [x] 골든 데이터의 계획 수치를 API로 넣고 확정하는 시나리오 테스트가 있다.
 
 ## M3. 연계와 실적 적재
 
@@ -86,12 +86,12 @@
 
 완료 조건:
 
-- [ ] `src/test/resources/fixtures/inbox`의 세 파일을 파일 모드로 적재하면 `actual_line`이 20줄이고 세 배치가 모두 `APPLIED`다.
-- [ ] 같은 파일을 다시 적재하면 20건이 모두 `SKIPPED`이고 `actual_line`은 그대로다.
-- [ ] `.ctl.json`의 합계를 1만큼 바꾸면 배치가 `RECON_FAILED`이고 한 건도 반영되지 않는다.
-- [ ] INV-L1부터 INV-L6, INV-A1부터 INV-A6까지 테스트가 있다.
-- [ ] HTTP 어댑터는 가짜 서버(`MockRestServiceServer` 등 이미 있는 도구)로 성공, 5xx 재시도, 4xx 즉시 실패를 확인한다.
-- [ ] `integration` 모듈이 업무 테이블에 직접 쓰는 SQL이 없다.
+- [x] `src/test/resources/fixtures/inbox`의 세 파일을 파일 모드로 적재하면 `actual_line`이 20줄이고 세 배치가 모두 `APPLIED`다.
+- [x] 같은 파일을 다시 적재하면 20건이 모두 `SKIPPED`이고 `actual_line`은 그대로다.
+- [x] `.ctl.json`의 합계를 1만큼 바꾸면 배치가 `RECON_FAILED`이고 한 건도 반영되지 않는다.
+- [x] INV-L1부터 INV-L6, INV-A1부터 INV-A6까지 테스트가 있다.
+- [x] HTTP 어댑터는 가짜 서버(`MockRestServiceServer` 등 이미 있는 도구)로 성공, 5xx 재시도, 4xx 즉시 실패를 확인한다.
+- [x] `integration` 모듈이 업무 테이블에 직접 쓰는 SQL이 없다.
 
 ## M4. 차이, 지표, 항차 채산
 
@@ -105,11 +105,11 @@
 
 완료 조건:
 
-- [ ] 골든 데이터로 차이 17줄과 지표 18개(전체, KR-EU, KR-NA × 6)가 `docs/06-testing.md`의 값과 문자열까지 같다.
-- [ ] 환율이 없는 통화의 실적이 있으면 `422 fx-rate-missing`이다.
-- [ ] `KpiCalculator`는 Spring 없이 단위 테스트한다. INV-K1, INV-K2 포함.
-- [ ] 항차 채산 예시(`docs/06-testing.md`의 작은 예시)가 통과한다. INV-V1, INV-V2 포함.
-- [ ] `docs/06-testing.md` 6절의 성능 확인을 하고 표에 기록한다.
+- [x] 골든 데이터로 차이 17줄과 지표 18개(전체, KR-EU, KR-NA × 6)가 `docs/06-testing.md`의 값과 문자열까지 같다.
+- [x] 환율이 없는 통화의 실적이 있으면 `422 fx-rate-missing`이다.
+- [x] `KpiCalculator`는 Spring 없이 단위 테스트한다. INV-K1, INV-K2 포함.
+- [x] 항차 채산 예시(`docs/06-testing.md`의 작은 예시)가 통과한다. INV-V1, INV-V2 포함.
+- [x] `docs/06-testing.md` 6절의 성능 확인을 하고 표에 기록한다.
 
 ## M5. 월 마감
 
@@ -123,11 +123,11 @@
 
 완료 조건:
 
-- [ ] 골든 데이터로 2027-01을 마감하면 `close_variance` 17줄, `close_kpi` 18줄이 생기고 값이 골든 값과 같다.
-- [ ] 마감 뒤 같은 조회의 결과가 마감 전과 같다(출처만 스냅샷으로 바뀜).
-- [ ] 마감 뒤 2027-01 실적 적재는 `REJECTED`(`PERIOD_CLOSED`)다.
-- [ ] 스냅샷 저장 중 실패를 주입하면 스냅샷이 남지 않고 월이 다시 열린다.
-- [ ] INV-C1부터 INV-C7까지 테스트가 있다.
+- [x] 골든 데이터로 2027-01을 마감하면 `close_variance` 17줄, `close_kpi` 18줄이 생기고 값이 골든 값과 같다.
+- [x] 마감 뒤 같은 조회의 결과가 마감 전과 같다(출처만 스냅샷으로 바뀜).
+- [x] 마감 뒤 2027-01 실적 적재는 `REJECTED`(`PERIOD_CLOSED`)다.
+- [x] 스냅샷 저장 중 실패를 주입하면 스냅샷이 남지 않고 월이 다시 열린다.
+- [x] INV-C1부터 INV-C7까지 테스트가 있다.
 
 ## M6. 배선과 최적화
 
@@ -141,8 +141,26 @@
 
 완료 조건:
 
-- [ ] 기준 휴리스틱이 `docs/06-testing.md`의 예시(배정 3줄, 목적 함수 5,700,000.00)를 낸다.
-- [ ] INV-D1부터 INV-D3까지 테스트가 있다.
-- [ ] HTTP 최적화 응답이 INV-D1을 어기면 저장하지 않고 작업이 `FAILED`다.
-- [ ] 최적화 작업이 끝나면 배선 계획과 `CAP_CEU` 수치가 함께 바뀌어 있다.
-- [ ] INV-P8 테스트가 배선 계획 복사를 포함한다.
+- [x] 기준 휴리스틱이 `docs/06-testing.md`의 예시(배정 3줄, 목적 함수 5,700,000.00)를 낸다.
+- [x] INV-D1부터 INV-D3까지 테스트가 있다.
+- [x] HTTP 최적화 응답이 INV-D1을 어기면 저장하지 않고 작업이 `FAILED`다.
+- [x] 최적화 작업이 끝나면 배선 계획과 `CAP_CEU` 수치가 함께 바뀌어 있다.
+- [x] INV-P8 테스트가 배선 계획 복사를 포함한다.
+
+## 마일스톤 밖에서 더한 것
+
+위 작업 목록에 없던 것을 더하거나 고친 기록이다. 근거와 세부는 각 문서에 있다.
+
+| 내용 | 문서 |
+| --- | --- |
+| 항구 조회와 등록(`GET /ports`, `POST /ports`) | `04` 3절 |
+| 작업 실패 사유에 내부 정보를 넣지 않는 규칙 | `01` 5절 |
+| 작업과 적재 배치의 스팬 | `01` 10절 |
+| 권한 확인을 인자 변환과 검증보다 먼저 | `01` 7절 |
+| 기준 휴리스틱이 공헌이익이 음수인 항로를 건너뜀 | `02` 7절 |
+| 조회 범위를 양 끝 포함 최대 12개월로 | `04` 1절 |
+| 확정 버전의 배선 계획을 막는 DB 트리거(`V4`) | `03` 3절과 6절, `adr/0003` |
+| 선박과 항로의 활성 여부 변경(`PUT …/active`) | `04` 3절, `02` 2절 |
+| 계획 수치 트리거의 수정 검사 보완(`V5`) | `03` 6절, `adr/0003` |
+| 버전 복사와 삭제의 동시 실행 | `02` 3절 |
+| 동시성, HTTP 모드, 기본 프로필의 테스트 | `06` 2절 |
