@@ -206,3 +206,7 @@ Known limits:
 - [Spring Modulith 2.2 RC1 announcement](https://spring.io/blog/2026/10/23/spring-modulith-2-2-rc1-2-1-2-2-0-9-and-1-4-14-released/)
 - [PostgreSQL 19 release announcement](https://postgresql.org/about/news/postgresql-19-released-3449)
 - [Testcontainers PostgreSQL module](https://central.sonatype.com/artifact/org.testcontainers/testcontainers-postgresql)
+
+## License
+
+[MIT](LICENSE)

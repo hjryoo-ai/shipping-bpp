@@ -204,3 +204,7 @@ OAuth2 리소스 서버다. JWT의 `scope` 클레임으로 권한을 판단하�
 - [Spring Modulith 2.2 RC1 공지](https://spring.io/blog/2026/10/23/spring-modulith-2-2-rc1-2-1-2-2-0-9-and-1-4-14-released/)
 - [PostgreSQL 19 출시 공지](https://postgresql.org/about/news/postgresql-19-released-3449)
 - [Testcontainers PostgreSQL 모듈](https://central.sonatype.com/artifact/org.testcontainers/testcontainers-postgresql)
+
+## 라이선스
+
+[MIT](LICENSE)
