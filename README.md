@@ -1,80 +1,208 @@
-# shipping-bpp 시작 묶음
+# shipping-bpp
 
-해운 사업계획·성과관리 백엔드를 Claude Code로 구현하기 위한 지시 파일과 설계 문서다. 코드는 아직 없다. Claude Code가 이 문서를 읽고 마일스톤 순서대로 만든다.
+English | [한국어](README.ko.md)
 
-채용 공고를 근거로 **예측한 가상의 시스템**이다. 실제 회사의 시스템과 무관하다.
+Backend for business planning and performance management (BPP) of a car carrier shipping business. It keeps plans by trade and month as versions, compares them with actuals received from source systems, calculates variances and KPIs, and freezes the results at month-end close. There is no UI: a REST API and batch jobs only.
 
-## 준비물
+This is a **hypothetical system** inferred from a single job posting. It is unrelated to any real company's systems, data or APIs.
 
-| 항목 | 버전 | 용도 |
-| --- | --- | --- |
-| JDK | 27 | 컴파일과 실행. Gradle 툴체인이 설치된 JDK 27을 찾는다 |
-| Gradle | 9.8.0 이상 | 래퍼를 만들 때 한 번만 필요 |
-| Docker | | 로컬 DB와 통합 테스트(Testcontainers) |
-| Claude Code | | 구현 |
+## What it does
 
-## 시작하는 방법
+- Plan versions: budgets and forecasts hold figures per month, trade and account. A confirmed version never changes; the way to change it is to copy it into a new version.
+- Actual loads: source data arrives as files or over HTTP, is staged, reconciled against the control totals of the source, and applied idempotently. A batch that does not reconcile applies nothing.
+- Variance and KPIs: plan against actual per account, and six KPIs calculated from account totals. Amounts are converted to USD line by line.
+- Month-end close: closing a month stores a snapshot of its variance and KPIs. A closed month rejects late actuals and records the reason.
+- Voyages: voyage estimates and voyage results, including TCE per day.
+- Deployment: assignment of vessels to trades, with a baseline heuristic and an HTTP adapter for an external optimizer.
 
-1. 압축을 풀고 폴더에서 `git init`을 실행한다.
-2. Gradle 래퍼를 만든다: `gradle wrapper --gradle-version latest`
-3. 폴더에서 `claude`를 실행하고 폴더를 신뢰한다. `.claude/settings.json`의 허용 규칙은 폴더를 신뢰한 뒤에 적용된다.
-4. `/context all`을 실행해 **Memory files** 목록에 `CLAUDE.md`가 있는지 확인한다.
-5. `/milestone M0`을 실행한다. 끝나면 보고를 읽고 `/milestone M1`로 넘어간다.
+## Stack
 
-## 파일 구성
-
-| 경로 | 내용 | Claude Code가 읽는 때 |
-| --- | --- | --- |
-| `CLAUDE.md` | 프로젝트 지시. 전제, 기준선, 명령, 작업 방식, 핵심 규칙 | 매 세션 시작 |
-| `.claude/rules/*.md` | 경로별 세부 규칙 5개(Java, 영속성, 웹 API, 연계, 테스트) | 해당 경로의 파일을 다룰 때 |
-| `.claude/skills/milestone/SKILL.md` | `/milestone M2` 명령의 절차 | 명령을 실행할 때 |
-| `.claude/settings.json` | 권한. 빌드 명령 허용, 커밋과 푸시는 확인, `.env` 읽기 금지 | 항상 |
-| `docs/00-context.md` | 배경, 사실과 가정, 용어 | 필요할 때 |
-| `docs/01-architecture.md` | 모듈, 허용 의존, 패키지, 보안, 오류 응답, 설정 | 필요할 때 |
-| `docs/02-domain-model.md` | 엔터티, 불변 규칙(`INV-…`), 계산식 | 필요할 때 |
-| `docs/03-database.md` | 테이블, DB가 지키는 규칙, 읽기 모델, 마이그레이션 | 필요할 때 |
-| `docs/04-api.md`, `docs/openapi.yaml` | API 규칙과 계약(엔드포인트 37개) | 필요할 때 |
-| `docs/05-integration-batch.md` | 수신 계약, 적재 절차, 월 마감, 최적화 연계 | 필요할 때 |
-| `docs/06-testing.md` | 테스트 전략과 골든 값 | 필요할 때 |
-| `docs/07-milestones.md` | M0~M6의 작업과 완료 조건 | 마일스톤마다 |
-| `docs/adr/` | 결정 기록 4건 | 필요할 때 |
-| `docs/sql/` | 기준 SQL 2개(차이 조회, 실적 upsert) | 필요할 때 |
-| `docs/diagrams.html` | 문서의 그림 6개를 모은 사람용 미리보기. 브라우저로 연다. Mermaid를 CDN에서 불러온다 | 읽지 않음 |
-| `src/main/resources/db/migration/V1__baseline.sql` | 스키마(테이블 21개, 트리거 2개) | M0부터 |
-| `src/test/resources/fixtures/` | 골든 데이터(SQL)와 파일 모드 적재용 JSON Lines | 테스트 |
-| `build.gradle.kts`, `settings.gradle.kts`, `compose.yaml`, `application*.yaml` | 빌드와 실행 설정 초안 | M0 |
-
-설계 문서는 `CLAUDE.md`에 import하지 않았다. import하면 매 세션의 컨텍스트에 전부 실리기 때문이다. `CLAUDE.md`가 작업별로 읽을 문서를 가리킨다.
-
-## 확인한 것과 확인하지 못한 것
-
-| 대상 | 상태 |
+| Item | Version |
 | --- | --- |
-| `V1__baseline.sql`, 골든 데이터, 기준 SQL 2개 | PostgreSQL 19.0 엔진(PGlite, 인프로세스 빌드)에서 실행해 확인. 제약과 트리거의 거부 동작 포함 |
-| `docs/06-testing.md`의 차이, 지표, 반올림, 항차 채산 기대값 | 같은 엔진에서 계산한 값 |
-| 배선 기준 휴리스틱 예시 | 별도 스크립트로 계산한 값 |
-| `docs/openapi.yaml` | OpenAPI 3.1 검증 통과 |
-| 문서 안의 Java 예시 | JDK 21에서 프리뷰 옵션으로 컴파일 확인. JDK 27에서는 확인하지 못함 |
-| Mermaid 그림 6개 | 문법 검사 통과. Mermaid 12.4.1과 헤드리스 Chrome으로 그려서 확인 |
-| `build.gradle.kts`, `application*.yaml`, `compose.yaml` | M0에서 확인. Gradle 9.9.4, JDK 27 툴체인으로 `./gradlew build` 통과. `local` 프로필로 `compose.yaml`의 DB에 붙어 Flyway 적용 |
-| `postgres:19` Docker 이미지, JDBC 드라이버, Flyway의 PostgreSQL 19 지원 | M0에서 확인. 이미지, 드라이버 42.7.14, Flyway 12.11.0 모두 동작. Flyway는 "검증한 최신 버전은 18"이라는 경고만 낸다 |
+| Java | 27 (Gradle toolchain), no preview features |
+| Spring Boot | 4.2.0 (Spring Framework 7.1, Spring Security 7.2, Jackson 3) |
+| Spring Modulith | 2.2.0 |
+| Spring Batch | 6.1 (load job) |
+| Build | Gradle 9.9.4 wrapper, Kotlin DSL |
+| Database | PostgreSQL 19, Flyway migrations `V1` to `V5` |
+| Tests | JUnit, Testcontainers 2 with PostgreSQL |
 
-## 처음 설계안에서 달라진 점
+## Architecture
 
-| 항목 | 처음 설계안 | 이 묶음 |
+A modular monolith. Each package directly under `com.example.bpp` is one Spring Modulith module.
+
+| Module | Responsibility |
+| --- | --- |
+| `shared` | Value types (`Money`, `Period`), common exceptions. No Spring dependency |
+| `platform` | Security, error responses, job tracking, audit log, clock |
+| `masterdata` | Vessels, trades, ports, accounts, FX rate sets, fuel prices |
+| `planning` | Plan versions and figures, copy and confirm |
+| `voyage` | Voyages and voyage estimates |
+| `deployment` | Deployment plans, optimizer port and baseline heuristic |
+| `performance` | Actuals, variance, KPIs, voyage results, month-end close |
+| `integration` | Source system adapters, staging, reconciliation, load job, HTTP optimizer adapter |
+
+- Other modules may use only the types in a module's top-level package, and those are interfaces and records. Everything else lives under `internal`.
+- Allowed dependencies are listed in `docs/01-architecture.md` section 3 and checked by `ModularityTests`.
+- `integration` calls the business modules. The business modules do not know `integration`.
+- Modules talk through direct calls to public APIs. Application events are not used.
+
+## Getting started
+
+You need:
+
+- JDK 27 for compiling and running. Gradle looks for an installed JDK 27 through its toolchain support and does not download one.
+- Docker for the local database and the integration tests (Testcontainers).
+
+Build and test:
+
+```bash
+./gradlew build                                       # compile, all tests, module boundary check
+./gradlew test --tests "com.example.bpp.planning.*"   # tests of one module
+./gradlew test --tests "*ModularityTests"             # module boundaries only
+```
+
+Run locally. The `local` profile validates HS256 tokens signed with the key in `BPP_LOCAL_JWT_SECRET`, so both terminals need the same value.
+
+```bash
+# Terminal 1
+docker compose up -d db
+export BPP_LOCAL_JWT_SECRET='<any string of 32 bytes or more>'
+./gradlew bootRun --args='--spring.profiles.active=local'
+```
+
+```bash
+# Terminal 2
+export BPP_LOCAL_JWT_SECRET='<the same string>'
+TOKEN=$(./gradlew -q localJwt --args='alice bpp.read')
+curl -H "Authorization: Bearer $TOKEN" http://localhost:8080/api/v1/accounts
+```
+
+The token is valid for 8 hours. `localJwt` takes a subject followed by any number of scopes. `GET /actuator/health` is the only path open without a token.
+
+## API
+
+The contract is `docs/openapi.yaml` (37 operations). The base path is `/api/v1`.
+
+| Area | Endpoints |
+| --- | --- |
+| Master data | `GET` `POST /vessels`, `PUT /vessels/{id}/active`, `GET` `POST /trades`, `PUT /trades/{id}/active`, `GET` `POST /ports`, `GET /accounts`, `GET` `POST /fx-rate-sets`, `GET` `PUT /fx-rate-sets/{id}/rates`, `GET` `PUT /fuel-prices` |
+| Planning | `GET` `POST /plan-versions`, `GET` `DELETE /plan-versions/{id}`, `GET` `PUT /plan-versions/{id}/lines`, `POST /plan-versions/{id}/confirm` |
+| Deployment | `GET` `PUT /plan-versions/{id}/deployment`, `POST /plan-versions/{id}/deployment/optimize` |
+| Voyages | `GET /voyages`, `GET /voyages/{id}`, `PUT /voyages/{id}/estimate`, `GET /voyages/{id}/result` |
+| Performance | `GET /performance/variance`, `GET /performance/kpis` |
+| Month-end close | `GET` `POST /closings/{period}` |
+| Integration | `GET` `POST /integration/loads`, `GET /integration/loads/{id}` |
+| Jobs | `GET /jobs/{jobId}` |
+
+The application is an OAuth2 resource server. The `scope` claim of the JWT decides what a caller may do, and the check runs before the request body is validated.
+
+| Scope | Allows |
+| --- | --- |
+| `bpp.read` | Every `GET` |
+| `bpp.masterdata.write` | Creating and changing master data |
+| `bpp.plan.write` | Plan versions and figures, voyage estimates, deployment plans and optimization |
+| `bpp.plan.confirm` | Confirming a plan version |
+| `bpp.close` | Month-end close |
+| `bpp.integration` | Starting a load |
+
+- Errors are RFC 9457 problem details (`application/problem+json`) with a `code`. Validation errors list every violation with its position.
+- Decimals travel as JSON strings. Months are `yyyy-MM`, timestamps ISO-8601 UTC.
+- Loads, month-end close and optimization answer `202` with a `Location` header to `GET /jobs/{jobId}`.
+
+## Configuration
+
+| Property | Meaning | Default |
 | --- | --- | --- |
-| 월 마감 | Spring Batch 스텝 4개 | 한 트랜잭션. 줄 수가 적고 원자성이 더 중요하다 |
-| 모듈 | 6개 | 8개. 값 타입(`shared`)과 공통 기반(`platform`)을 분리 |
-| 비용 유형 | `sealed` 타입 4개 | 계정 데이터(비용 분류 `VOYAGE`, `VESSEL`). `sealed`는 값 종류와 적재 결과에 사용 |
-| 일당 지표 | 일당 손익 하나 | 일당 손익(`RESULT_PER_DAY`)과 TCE(`TCE_PER_DAY`)를 구분 |
-| CRM 연계 | 수신 대상 | 1차 범위에서 제외. 고객 단위의 수치가 모델에 없다 |
-| DB | PostgreSQL(버전 미정) | PostgreSQL 19 |
+| `bpp.plan.max-lines-per-request` | Most lines in one batch of plan figures | `5000` |
+| `bpp.integration.chunk-size` | Chunk size of the load job | `500` |
+| `bpp.integration.sources.<source>.mode` | `file`, `http` or `disabled` | `disabled` |
+| `bpp.integration.sources.<source>.inbox-dir` | Inbox folder in file mode | none |
+| `bpp.integration.sources.<source>.base-url` | Base address in HTTP mode | none |
+| `bpp.integration.sources.<source>.cron` | Cron expression of the scheduled load | none (not scheduled) |
+| `bpp.deployment.optimizer.mode` | `greedy` or `http` | `greedy` |
+| `bpp.deployment.optimizer.base-url` | Base address in HTTP mode | none |
 
-## 근거로 삼은 문서
+`<source>` is one of `ops`, `cargo`, `finance`, `crm`, `market`.
 
-- Claude Code: [CLAUDE.md와 규칙](https://code.claude.com/docs/en/memory), [권한](https://code.claude.com/docs/en/permissions), [설정 파일](https://code.claude.com/docs/en/settings), [스킬](https://code.claude.com/docs/en/skills)
-- Spring Boot 4.2.0: [시스템 요구 사항](https://docs.spring.io/spring-boot/4.2/system-requirements.html), [스타터 목록](https://docs.spring.io/spring-boot/4.2/reference/using/build-systems.html), [Gradle 의존성 관리](https://docs.spring.io/spring-boot/gradle-plugin/managing-dependencies.html)
-- [Gradle 9.8.0 릴리스 노트](https://docs.gradle.org/9.8.0/release-notes.html)
-- [Spring Modulith 2.2 RC1 공지](https://spring.io/blog/2026/10/23/spring-modulith-2-2-rc1-2-1-2-2-0-9-and-1-4-14-released/)
-- [PostgreSQL 19 출시 공지](https://postgresql.org/about/news/postgresql-19-released-3449)
-- [Testcontainers PostgreSQL 모듈](https://central.sonatype.com/artifact/org.testcontainers/testcontainers-postgresql)
+| Profile | Use | Database | Authentication |
+| --- | --- | --- | --- |
+| `local` | Developer machine | PostgreSQL from `compose.yaml` | HS256 tokens signed with `BPP_LOCAL_JWT_SECRET` |
+| `test` | Automated tests | Testcontainers | Keys made by the tests |
+| (default) | Production | `SPRING_DATASOURCE_URL`, `SPRING_DATASOURCE_USERNAME`, `SPRING_DATASOURCE_PASSWORD` | Issuer from `SPRING_SECURITY_OAUTH2_RESOURCESERVER_JWT_ISSUERURI` |
+
+Secrets come from environment variables only. The default password of the local database in `compose.yaml` is the one exception. Without an issuer the default profile does not start.
+
+## Rules the code must keep
+
+The full list of invariants (`INV-…`, 35 rules) is in `docs/02-domain-model.md` and `docs/05-integration-batch.md`. Every rule has tests whose names start with the rule number. The ones that matter most:
+
+- A confirmed plan version and its figures are never changed or deleted. The application checks this and database triggers check it again.
+- Actuals and snapshots of a month that is closing or closed do not change.
+- Amounts, quantities and rates use `BigDecimal` and `Money`, never `float` or `double`. Rounding is `HALF_UP`.
+- USD conversion rounds each line to 2 decimals and then sums. It never sums first.
+- Loads are idempotent. A record with the same source key overwrites only when the source's update time is newer.
+- A KPI that would divide by zero is `null`, not an error. KPIs come from account totals, never from an average of ratios.
+
+## Tests
+
+`./gradlew build` runs 810 tests. One of them, a performance check, is skipped unless `BPP_PERF=true` is set.
+
+- Golden values: the data of January 2027 gives 17 variance rows and 18 KPI values that match `docs/06-testing.md` to the string, before and after the month is closed.
+- Contract: responses are compared with `docs/openapi.yaml` in the tests.
+- Database: integration tests run on PostgreSQL 19 in Testcontainers, not on an in-memory database.
+- Concurrency: competing requests (confirm against line input, copy against delete, two loads of one feed) are held and released in a fixed order, with lock waits read from `pg_stat_activity`.
+- HTTP modes and the default profile: a second application context points the HTTP source and optimizer adapters at a local fake server and validates JWTs against a fake issuer.
+
+## Documentation
+
+The design documents are written in Korean.
+
+| Path | Content |
+| --- | --- |
+| `docs/00-context.md` | Background, facts and assumptions, glossary |
+| `docs/01-architecture.md` | Modules, allowed dependencies, security, error responses, settings |
+| `docs/02-domain-model.md` | Entities, invariants (`INV-…`), formulas |
+| `docs/03-database.md` | Tables, rules the database enforces, read model, migrations |
+| `docs/04-api.md`, `docs/openapi.yaml` | API rules and the contract |
+| `docs/05-integration-batch.md` | Inbound contract, load procedure, month-end close, optimizer integration |
+| `docs/06-testing.md` | Test strategy and golden values |
+| `docs/07-milestones.md` | Milestones M0 to M6 with their completion conditions |
+| `docs/adr/` | Four architecture decision records |
+| `docs/sql/` | Reference SQL for the variance query and the actual upsert |
+| `docs/diagrams.html` | The six diagrams of the documents in one page. Open it in a browser |
+
+## How it was built
+
+The repository started as a starter kit: the design documents above and instruction files for Claude Code (`CLAUDE.md`, `.claude/rules/`, a `/milestone` skill). The first commit is that kit. Claude Code then implemented the code from the documents one milestone at a time, M0 to M6. Each step was finished only after `./gradlew build` passed, and where the code had to differ from the design, the document was changed first.
+
+## Scope and known limits
+
+Out of scope: a UI, creating bookings, shipping documents or accounting entries, a real optimization solver, reopening a closed month, multiple companies.
+
+Known limits:
+
+- The HTTP formats of the source feeds and the optimizer are contracts this project defined for itself (`docs/05-integration-batch.md`). They have not been matched against real systems.
+- The trade of an actual record is not compared with the trade of the voyage it refers to.
+- Row triggers do not fire on `TRUNCATE`, so a database account that may truncate can bypass the guards on confirmed versions.
+- Flyway warns that PostgreSQL 19 is newer than the latest version it has verified (18). The migrations run.
+
+## What changed from the first design
+
+| Item | First design | This project |
+| --- | --- | --- |
+| Month-end close | Four Spring Batch steps | One transaction. The rows are few and atomicity matters more |
+| Modules | 6 | 8. Value types (`shared`) and the common base (`platform`) are separate |
+| Cost types | Four `sealed` types | Account data (cost class `VOYAGE` or `VESSEL`). `sealed` is used for value kinds and ingest outcomes |
+| Per-day KPI | One daily result | Daily result (`RESULT_PER_DAY`) and TCE (`TCE_PER_DAY`) are separate |
+| CRM integration | An inbound source | Left out of the first scope. The model has no customer-level figures |
+| Database | PostgreSQL, version open | PostgreSQL 19 |
+
+## References
+
+- Claude Code: [CLAUDE.md and rules](https://code.claude.com/docs/en/memory), [permissions](https://code.claude.com/docs/en/permissions), [settings](https://code.claude.com/docs/en/settings), [skills](https://code.claude.com/docs/en/skills)
+- Spring Boot 4.2.0: [system requirements](https://docs.spring.io/spring-boot/4.2/system-requirements.html), [starters](https://docs.spring.io/spring-boot/4.2/reference/using/build-systems.html), [Gradle dependency management](https://docs.spring.io/spring-boot/gradle-plugin/managing-dependencies.html)
+- [Gradle 9.8.0 release notes](https://docs.gradle.org/9.8.0/release-notes.html)
+- [Spring Modulith 2.2 RC1 announcement](https://spring.io/blog/2026/10/23/spring-modulith-2-2-rc1-2-1-2-2-0-9-and-1-4-14-released/)
+- [PostgreSQL 19 release announcement](https://postgresql.org/about/news/postgresql-19-released-3449)
+- [Testcontainers PostgreSQL module](https://central.sonatype.com/artifact/org.testcontainers/testcontainers-postgresql)
